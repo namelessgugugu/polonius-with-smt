@@ -4,7 +4,6 @@ from unittest.mock import patch
 import z3
 
 from baseline import analyze as baseline
-from baseline.loan_analysis import solve
 from demo import affine, array, branch, guard, loop, reborrow_snapshot
 from frontend.lab_ast import (
     Add, Array, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntType,
@@ -44,7 +43,6 @@ class SymbolicStateTests(unittest.TestCase):
         self.assertEqual([(d.site, d.loan) for d in reference.diagnostics], [("body[5].else[0]", "L2")])
         result = analyze(tree)
         self.assertTrue(result.accepted, result.diagnostics)
-        self.assertEqual(solve(result.reachable_facts()), reference.output)
         p = result.point_at("body[4]", "join")
         bindings = result.lowered.points[p].bindings
         xroot, yroot = (Root("local", bindings[k].key) for k in ("x", "y"))

@@ -193,5 +193,3 @@ class PairOwnershipTests(unittest.TestCase):
     def test_naive_accepts_only_its_original_language(self):
         with self.assertRaisesRegex(ProgramError, "Node contracts"):
             naive(pair_split())
-        with self.assertRaisesRegex(ProgramError, "Node contracts"):
-            analyze(pair_split()).reachable_facts()

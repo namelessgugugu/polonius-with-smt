@@ -2,7 +2,7 @@
 
 `polonius-with-smt` 通过三层独立机制验证静态检查器的正确性与基线一致性：
 
-1. **单元测试（`tests/`）**：共 10 个模块、136 个测试方法，覆盖前端 AST、Pretty-Printer、逻辑权限树、循环提示、契约与状态转移；另有 5 个 [AST doctest 示例](../frontend/lab_ast.py)。
+1. **单元测试（`tests/`）**：共 10 个模块、137 个测试方法，覆盖前端 AST、Pretty-Printer、逻辑权限树、循环提示、契约与状态转移；另有 5 个 [AST doctest 示例](../frontend/lab_ast.py)。
 2. **独立具体解释器 Oracle（`experiments/`）**：在 113 个程序、381 组输入与外部函数实现组合上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度。
 3. **官方 Rust Polonius CLI 差分测试（[test_baseline.py](../tests/test_baseline.py)）**：在 57 个基线程序上将 Python 版 Naive 求解器与官方 CLI 的六张输出关系表逐元组比对。
 
@@ -14,10 +14,10 @@
 
 - **动态借用栈模型**：每个整数单元与数组头（`Cell`）维护动态借用 tag 栈。每次借用分配唯一新 tag，再借用时固定选中的物理单元；经所有者或祖先访问时，弹出并撤销该单元上更深层的后代 tag。
 - **契约与外部实现核对**：
-  - 调用外部函数时，先从左到右移动全部实参，再按形参顺序核对权限视图、捕获入口快照（含同一视图内的跨下标快照，见 [语言与契约手册](language-and-contracts.md)），最后检查 `requires`；
+  - 调用外部函数时，先从左到右移动全部实参，再按形参顺序核对权限视图、绑定入口契约逻辑变量（含同一视图内的跨下标逻辑变量，见 [语言与契约手册](language-and-contracts.md)），最后检查 `requires`；
   - 执行具体函数体后，核对返回值权限、`ensures`（在有限数组上逐下标展开检验 `ForAllIndex`）以及返回引用是否指向同一物理子位置；
   - 同一外部函数签名可挂接多份实现（例如分别返回 `a[0]` 与 `a[1]`，或在返回前修改决定视图的下标）。
-- **负对照与边界回归**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 覆盖跨下标快照回归与未定义快照诊断，并构造刻意违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），验证解释器将其归类为 `BadExtern` 而非调用方错误。
+- **负对照与边界回归**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 覆盖跨下标逻辑变量回归与未定义逻辑变量诊断，并构造刻意违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），验证解释器将其归类为 `BadExtern` 而非调用方错误。
 
 ---
 

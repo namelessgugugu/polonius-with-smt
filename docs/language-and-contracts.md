@@ -56,10 +56,10 @@ print(format_program(take_at()))
 |---|---|---|
 | `Full()` | `Full`（默认可省） | 要求整棵子树所有叶子及数组头全部就绪 |
 | `Empty()` | `Empty` | 零权限需求：可由任意子树满足，接收方得到 `Empty` |
-| `Ready(name=None)` | `Ready()` / `Ready(x)` | 要求整数叶子就绪；给出 `name` 时捕获该整数快照供纯条件引用 |
-| `PairNode(P, Q)` | `Pair(P, Q)` | 递归描述 `pair` 的左、右子需求；右侧可引用左侧捕获的快照 |
-| `At(k, P, header=False)` | `At(k, P[, header])` | 要求界内元素 `k` 满足 `P`（可选要求数组头）；单独使用时捕获标量，嵌在 `Arr` 内时按外层下标绑定 |
-| `Arr(h, P, header=False, length=None)` | `Arr(h ↦ P[, header][, length = n])` | 对每个界内下标 `h` 递归描述需求 `P`；内部 `Ready("xs")` 绑定为可索引的数组快照 `xs[h]` |
+| `Ready(name=None)` | `Ready()` / `Ready(x)` | 要求整数叶子就绪；给出 `name` 时将该整数绑定为契约逻辑变量供纯条件引用 |
+| `PairNode(P, Q)` | `Pair(P, Q)` | 递归描述 `pair` 的左、右子需求；右侧可引用左侧绑定的逻辑变量 |
+| `At(k, P, header=False)` | `At(k, P[, header])` | 要求界内元素 `k` 满足 `P`（可选要求数组头）；单独使用时绑定标量逻辑变量，嵌在 `Arr` 内时按外层下标绑定 |
+| `Arr(h, P, header=False, length=None)` | `Arr(h ↦ P[, header][, length = n])` | 对每个界内下标 `h` 递归描述需求 `P`；内部 `Ready("xs")` 绑定为可索引的数组逻辑变量 `xs[h]` |
 | `When(test, yes, no=Empty())` | `if test then yes else no` | 按纯比较 `test` 条件选择视图，常与 `Arr` 配合描述前缀、后缀或区间权限 |
 
 例如，对 `pair<int, int>` 只交付左字段的签名写作 `own pair<int, int> ~ Pair(Ready(), Empty)`，对应 AST 为 `Own(pair_type, need=PairNode(Ready(), Empty()))`。
@@ -69,18 +69,18 @@ print(format_program(take_at()))
 ```python
 from frontend.lab_ast import Arr, Array, Compare, IntType, Own, Ready, Var, When
 
-# 仅要求 a[0]、a[1] 就绪，将其快照绑定为 xs，同时绑定数组长度为 n
+# 仅要求 a[0]、a[1] 就绪，将其绑定为数组逻辑变量 xs，同时绑定数组长度为 n
 prefix = Own(
     Array(IntType(), 4),
     need=Arr("h", When(Compare("<", Var("h"), 2), Ready("xs")), length="n"),
 )
 ```
 
-在契约谓词中，`xs[0]` 与 `xs[1]` 已定义；直接引用未获准的 `xs[2]` 会因快照未定义而失败。嵌套数组的快照按层索引（如 `grid[i][j]`）。
+在契约谓词中，`xs[0]` 与 `xs[1]` 已定义；直接引用未获准的 `xs[2]` 会因逻辑变量未定义而失败。嵌套数组的逻辑变量按层索引（如 `grid[i][j]`）。
 
-### 同一视图内的跨下标快照依赖
+### 同一视图内的跨下标逻辑变量依赖
 
-在 `Arr` 内部，右侧子需求可跨下标读取左侧在其他元素上已捕获的快照。例如，对 `array<pair<int, int>, 2>`：
+在 `Arr` 内部，右侧子需求可跨下标读取左侧在其他元素上已绑定的逻辑变量。例如，对 `array<pair<int, int>, 2>`：
 
 ```text
 Arr(h ↦ Pair(
@@ -89,9 +89,9 @@ Arr(h ↦ Pair(
 ))
 ```
 
-- 先沿所有界内下标收集每个元素的 `.0` 形成数组快照 `xs`；
+- 先沿所有界内下标收集每个元素的 `.0` 形成数组逻辑变量 `xs`；
 - 再检查 `xs[1] == 0`：若成立，则交付两个元素的 `.1`，否则为 `Empty`；
-- 若左侧仅在 `h == 0` 时捕获 `xs[0]`，则右侧读取 `xs[1]` 会触发未定义快照错误。
+- 若左侧仅在 `h == 0` 时绑定 `xs[0]`，则右侧读取 `xs[1]` 会触发未定义逻辑变量错误。
 
 ---
 
@@ -152,7 +152,7 @@ preserve_suffix = ForAllIndex(
 # 表面语法：forall h in [1, 4). after[h] == before[h]
 ```
 
-被比较的每个快照都须在量化区间内有定义（由参数与结果的 `Node` 视图保证）。
+被比较的每个逻辑变量都须在量化区间内有定义（由参数与结果的 `Node` 视图保证）。
 
 ### 外部函数返回可变引用
 

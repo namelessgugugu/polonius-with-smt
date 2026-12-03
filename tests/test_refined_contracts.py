@@ -40,7 +40,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(result.loans_at(point, "s"), {"L0"})
         value = Deref(Var("s"))
         self.assertTrue(result.proves_at(point, Compare("==", value, value)))
-        self.assertTrue(result.reachable_facts().cfg_edge)
 
     def test_slot_projections_validate_arrays_and_pair_fields(self):
         data = Array(Pair(INT, INT), 2)

@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -146,14 +147,28 @@ def cases():
 
 
 class BaselineTests(unittest.TestCase):
-    def test_pruned_facts_keep_events_at_an_isolated_point(self):
+    def test_demo_facts_require_baseline_and_include_the_full_cfg(self):
+        project = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "facts"
+            command = [sys.executable, "-m", "demo", "guard", "--facts", str(directory)]
+            refined = subprocess.run(command, cwd=project, capture_output=True, timeout=30)
+            self.assertEqual(refined.returncode, 2)
+            self.assertIn(b"--facts requires --engine baseline", refined.stderr)
+            self.assertFalse(directory.exists())
+
+            subprocess.run([*command, "--engine", "baseline"], cwd=project, check=True, capture_output=True, timeout=30)
+            rows = (directory / "cfg_edge.facts").read_text(encoding="utf8").splitlines()
+            self.assertEqual({tuple(row.split()) for row in rows}, analyze(guard()).lowered.edges)
+
+    def test_loan_and_subset_facts_at_an_isolated_point(self):
         facts = Facts(
-            cfg_edge={("P0", "P1")}, universal_region={"U", "V"},
+            universal_region={"U", "V"},
             var_used_at={("x", "P0")}, use_of_var_derefs_origin={("x", "b")},
             subset_base={("a", "b", "P0"), ("U", "V", "P0")},
             loan_issued_at={("a", "L", "P0")}, loan_invalidated_at={("P0", "L")},
         )
-        result = solve(facts.on_cfg({"P0"}, set()))
+        result = solve(facts)
         self.assertEqual(result.origin_live_on_entry, {("P0", "b")})
         self.assertEqual(result.origin_contains_loan_at, {("P0", "a", "L"), ("P0", "b", "L")})
         self.assertEqual(result.loan_live_at, {("P0", "L")})

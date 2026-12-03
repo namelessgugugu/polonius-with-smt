@@ -43,7 +43,7 @@
   <!-- Row 2: contracts.py -->
   <rect class="node-core" x="320" y="96" width="420" height="56" rx="8" />
   <text class="title-code" x="530" y="119">contracts.py</text>
-  <text class="sub" x="530" y="139">静态校验签名、Node 视图与快照作用域</text>
+  <text class="sub" x="530" y="139">静态校验签名、Node 视图与契约逻辑变量作用域</text>
 
   <!-- Row 3: refined_ir.py -->
   <rect class="node-core" x="320" y="180" width="420" height="56" rx="8" />
@@ -85,7 +85,7 @@
   <!-- Row 7: results.py · StateAnalysis / SlotView -->
   <rect class="node-out" x="320" y="564" width="714" height="62" rx="8" />
   <text class="title-code" x="677" y="589">results.py · StateAnalysis / SlotView</text>
-  <text class="sub-code" x="677" y="611">slot_at · loans_at · proves_at · reachable_facts</text>
+  <text class="sub-code" x="677" y="611">slot_at · loans_at · proves_at</text>
 
   <!-- Core vertical spine edges -->
   <path class="edge-core" d="M 530 68 L 530 93" marker-end="url(#arr-core)" />

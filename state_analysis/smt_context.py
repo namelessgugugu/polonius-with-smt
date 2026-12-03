@@ -69,9 +69,8 @@ class _ProofCache:
 class StateQueries:
     """Read-only observations of solved states using the main proof budget."""
 
-    def __init__(self, program: a.Program, graph: ir.RefinedCFG, loans: dict[int, LoanInfo],
+    def __init__(self, graph: ir.RefinedCFG, loans: dict[int, LoanInfo],
                  solver: z.Solver, proofs: _ProofCache):
-        self.program = program
         self.ir = graph
         self.loans = MappingProxyType(loans)
         self.loan_ids = MappingProxyType({info.name: k for k, info in loans.items()})
@@ -200,7 +199,7 @@ class SmtContext:
             loans[loan_id] = LoanInfo(name, source)
             self.direct_loans[root].append(loan_id)
 
-        self.queries = StateQueries(tree, self.ir, loans, self.solver, self._proofs)
+        self.queries = StateQueries(self.ir, loans, self.solver, self._proofs)
         self.loans = self.queries.loans
         self.loan_ids = self.queries.loan_ids
         self.issued = self.queries.issued

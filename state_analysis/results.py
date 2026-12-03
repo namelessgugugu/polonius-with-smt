@@ -157,16 +157,3 @@ class StateAnalysis(CheckResult):
         gamma = self.nodes[point]
         val, valid = self.logic.inspect(gamma, test, self.lowered.points[point].bindings)
         return self.logic.proves(gamma.phi, both(valid, val))
-
-    def reachable_facts(self):
-        """Export Naive facts for points reached by Γ, excluding edges it pruned."""
-        from baseline import lower
-
-        ref = lower(self.logic.program)
-        ref.require_naive_language()
-        by_site = {(p.site, p.phase): k for k, p in ref.points.items()}
-        translate = {k: by_site.get((p.site, p.phase)) for k, p in self.lowered.points.items()}
-        return ref.facts.on_cfg(
-            {translate[k] for k in self.nodes},
-            {(translate[p], translate[q]) for p, q in self.excluded},
-        )

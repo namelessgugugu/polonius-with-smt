@@ -185,13 +185,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--list", action="store_true",
                         help="list all built-in showcase programs and exit")
     parser.add_argument("--facts", type=Path,
-                        help="export this program's facts for the upstream Polonius CLI")
+                        help="export Polonius input facts (requires --engine baseline)")
     args = parser.parse_args(argv)
 
     if args.list:
         for name, spec in EXAMPLES.items():
             print(f"{name:<20} {spec.summary}")
         return
+    if args.facts is not None and args.engine != "baseline":
+        parser.error("--facts requires --engine baseline")
 
     tree = EXAMPLES[args.case].builder()
     if args.show_code:
@@ -202,12 +204,11 @@ def main(argv: list[str] | None = None) -> None:
         if args.engine == "baseline":
             from baseline import analyze
             result = analyze(tree)
+            if args.facts is not None:
+                result.lowered.facts.write(args.facts)
         else:
             from state_analysis import analyze as analyze_refined
             result = analyze_refined(tree)
-        if args.facts:
-            facts = result.lowered.facts if args.engine == "baseline" else result.reachable_facts()
-            facts.write(args.facts)
     except ProgramError as error:
         parser.error(str(error))
 

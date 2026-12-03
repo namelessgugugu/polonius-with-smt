@@ -29,23 +29,6 @@ class Facts:
     path_moved_at_base: PairSet = field(default_factory=set)
     path_accessed_at_base: PairSet = field(default_factory=set)
 
-    def on_cfg(self, points: set[str], excluded: set[tuple[str, str]]) -> Facts:
-        """Restrict static events to a reachable graph for independent replay."""
-        result = Facts()
-        global_tables = {"use_of_var_derefs_origin", "universal_region", "placeholder",
-                         "known_placeholder_subset", "path_is_var"}
-        for table in fields(self):
-            rows = getattr(self, table.name)
-            if table.name == "cfg_edge":
-                kept = {(p, q) for p, q in rows - excluded if p in points and q in points}
-            elif table.name in global_tables:
-                kept = rows.copy()
-            else:
-                index = 0 if table.name == "loan_invalidated_at" else -1
-                kept = {row for row in rows if row[index] in points}
-            setattr(result, table.name, kept)
-        return result
-
     def write(self, directory: Path) -> None:
         """Export all 18 tables accepted by the upstream Polonius CLI."""
         directory = Path(directory)
@@ -142,7 +125,7 @@ def solve(facts: Facts) -> Output:
     for origin, loan, point in facts.loan_issued_at:
         contents[point].add((origin, loan))
 
-    # An isolated point may still issue a loan or introduce a subset after CFG pruning.
+    # Loan and subset facts can also occur at points with no CFG edges.
     todo = deque(sorted(cfg_points | subsets.keys() | contents.keys()))
     queued = set(todo)
     while todo:
