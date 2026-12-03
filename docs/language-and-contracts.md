@@ -1,6 +1,6 @@
 # 语言语义与契约编写手册
 
-`polonius-lab` 定义了一个仿 Rust 的仿射核心小语言（正式文法见 [language.bnf](../frontend/language.bnf)）。程序在 Python 中以 [lab_ast.py](../frontend/lab_ast.py) 的数据类构造，可通过 [pretty.py](../frontend/pretty.py) 渲染为可读的类 Rust 表面语法。
+`polonius-with-smt` 定义了一个仿 Rust 的仿射核心小语言（正式文法见 [language.bnf](../frontend/language.bnf)）。程序在 Python 中以 [lab_ast.py](../frontend/lab_ast.py) 的数据类构造，可通过 [pretty.py](../frontend/pretty.py) 渲染为可读的类 Rust 表面语法。
 
 ---
 

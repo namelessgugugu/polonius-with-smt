@@ -1,6 +1,6 @@
 # 实验、独立验证与复现指南
 
-为了避免“静态分析器自己检验自己”的循环论证，`polonius-lab` 建立了三层独立验证体系：
+为了避免“静态分析器自己检验自己”的循环论证，`polonius-with-smt` 建立了三层独立验证体系：
 
 1. **单元测试（`tests/`）**：共 10 个模块、136 个测试方法，覆盖 AST、Pretty-Printer、逻辑权限树、循环提示、契约边界与状态转移；另有 5 个可单独运行的 [AST doctest 示例](../frontend/lab_ast.py)；
 2. **独立具体解释器 Oracle（`experiments/`）**：在 113 个程序、381 组具体输入与外部实现上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度；
@@ -58,7 +58,7 @@
 
 测试优先读取环境变量 `POLONIUS_BIN`；未设置时在 Windows 上默认查找 `..\.work\polonius-baseline-ref\upstream\target\debug\polonius.exe`。若二进制不存在，`unittest` 会将该项标为 `skipped`。
 
-首次编译官方 CLI 时，可在 `polonius-lab/` 目录下执行：
+首次编译官方 CLI 时，可在 `polonius-with-smt/` 目录下执行：
 
 ```powershell
 $upstream = '..\.work\polonius-baseline-ref\upstream'
@@ -73,7 +73,7 @@ cargo build --locked --manifest-path "$upstream\Cargo.toml" --bin polonius
 
 ## 4. 完整复现命令
 
-在 `polonius-lab/` 目录下的 PowerShell 中运行：
+在 `polonius-with-smt/` 目录下的 PowerShell 中运行：
 
 ```powershell
 # 1. 运行全部单元测试与 AST doctest

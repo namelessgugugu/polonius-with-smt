@@ -1,153 +1,158 @@
-# Polonius-Lab：基于前向符号状态 Γ 与 SMT 的精化借用检查器
+# Polonius with SMT
 
-`polonius-lab` 是一个面向软件分析课程的自选实验项目。我们在一个仿 Rust 的仿射小语言上实现了两套独立的静态借用检查器，并配备了一套独立的具体解释器作为健全性对照（Soundness Oracle）：
+`polonius-with-smt` 是一个面向软件分析课程的自选实验项目。我们在 Python 中构建了一个仿 Rust 的小语言，在此基础上
+实现了结合 Polonius 数据流分析与 SMT Solver 的前向 $\Gamma$ Borrow Checker。利用 SMT Solver 实现了路径敏感性、
+数组的 Partial Borrow 和函数层面的 Partial Ownership 等增强功能。
 
-- **`state_analysis`（本项目核心，`refined` 引擎）**：在 CFG 上执行**前向符号状态不动点分析**，以类型导向的 SMT 权限树建模借用权限、值谓词、数组下标与函数契约，由 Z3 求解路径可行性与借用合法性。
-- **`baseline`（基线对照，`baseline` 引擎）**：在同一语言的核心整值片段上实现完整的 **Polonius Naive** 关系求解器，并与官方 Rust Polonius CLI 完成逐元组差分对齐。
-- **`experiments`（独立验证）**：直接解释执行源 AST 的动态借用解释器，通过 113 个程序、381 组输入与外部函数实现组合检验静态分析的健全性与精度。
-
----
-
-## 为什么做这个项目？
-
-经典的 Polonius（Naive）借用检查通过**反向 liveness 分析 + 路径不敏感的集合关系（Datalog）**追踪每个引用可能包含的借用（loan）。这套设计对常规借用非常有效，但在以下三类常见场景中会出现保守误报或无法表达：
-
-1. **路径敏感与借用快照**：无法利用分支条件之间的关系，也难以区分父引用条件重绑定后子引用保留的“创建时快照”。
-2. **数组下标与值关系**：传统借用检查器通常把 `a[i]` 与 `a[j]` 粗粒度地合并为对整个数组 `a` 的借用，无法利用 `i < k <= j` 这样的算术关系证明两次借用互不相交。
-3. **细粒度部分所有权与函数契约**：过程间调用往往只能按整个对象签名，难以表达“仅借出 pair 左字段”或“仅交付数组第 `k` 个元素并保证返回值等于其入口值”。
-
-`polonius-lab` 探索了一条不同的技术路线：**不依赖反向 liveness，改为在 CFG 上前向传播符号状态 $\Gamma = (\text{slots}, \phi)$**，借助 Z3 在同一逻辑框架内统一处理借用权限、路径条件、数组元素隔离和前后置契约。
+我们实现并对比了经典 Polonius 算法，并用一套独立的具体解释器进行 Soundness Check。
 
 ---
 
-## 三个直观例子
+## Motivation
 
-以下示例均由项目内置的 AST Pretty-Printer（`frontend/pretty.py`）从实际测试用例渲染生成，可直接通过命令行运行观察结果。
+经典的 Polonius 算法采用数据流分析，追踪每个引用可能包含的借用（loan），检测是否存在违背 Rust 借用规则的情况（例如，
+同一所有权被多次借出，或在被借出的 loan 尚未返还时修改其内容）。该方法的精度比 Rust 曾经采用的 NLL 等方法更高，
+但仍无法处理以下三类常见场景：
 
-### 1. 路径敏感与条件重绑定（`branch` / `reborrow-snapshot`）
+1. **路径敏感性**：数据流分析在控制流合并处合并抽象值造成精度损失，无法保留不同分支条件之间的路径关联。
+2. **利用数值关系划分 Ownership**：`a[i]` 与 `a[j]` 会被粗粒度地合并为对整个数组 `a` 的借用，无法利用 `i != j` 这样的数值关系证明两次借用互不相交。
+3. **函数的细粒度 Partial Ownership**：过程间调用往往只能按整个对象签名，难以表达“仅需要传入的 `pair` 引用可访问 `.0` 字段”这样的信息。
 
-```rust
-fn main(b: own int) -> void {
-    let mut x = 0;
-    let mut y = 0;
-    let mut r = &mut y;
-    if b != 0 {
-        r = &mut x;
-    }
-    if b != 0 {
-        y = 1;
-    } else {
-        x = 1;
-    }
-    *r = 2;
-    return;
-}
-```
+在遇到上述问题时，用户为了得到可通过检查的代码，往往需要采取以下措施：
 
-- **Polonius Naive**：拒绝。合流后认为 `r` 同时可能指向 `x` 或 `y`，因此第二个 `if` 的两个分支都被判为可能撤销 `r`。
-- **前向 $\Gamma$**：接受。分支合流保留 `r` 与条件 `b != 0` 的相关性，在第二个 `if` 中证明写 `y` 时 `r` 必指 `x`，写 `x` 时 `r` 必指 `y`。
-- 类似地，在 `reborrow-snapshot` 中，`s = &mut *r` 创建后若 `r` 在分支里改指 `y`，$\Gamma$ 仍知道 `s` 的来源快照始终是 `x`，因此允许在 `y = 2` 之后继续使用 `*s`。
+1. 寻找 Workaround，有时需要引入额外运行时检查，带来不必要的代码可读性和效率的降低；
+2. 使用 `unsafe` code 与裸指针绕过静态检查，若代码不慎引入 bug，则可能引入 UB。
 
-### 2. 利用算术关系同时借用同一数组的两个元素（`array` vs `equal-index`）
+我们的工作通过增强 Borrow Checker，使得上述场景可以直接被接受，减少了用户负担。
+
+---
+
+## Examples
+
+假设用户编写了如下程序：
 
 ```rust
-extern keep: for<'a> fn(p: &'a mut int) -> &'a mut int;
+extern element: for<'a> fn(
+    index: own int,
+    view: &'a mut int[4]
+) -> &'a mut int;
 
-fn main(input: own int[4], i: own int, k: own int, j: own int) -> void {
-    let mut a = input;
-    if 0 <= i {
-        if i < k {
-            if k <= j {
-                if j < len(a) {
-                    let p = &mut a[i];
-                    let u = keep(p);
-                    let q = &mut a[j];
-                    *u = 1;
-                    *q = 2;
-                }
-            }
-        }
+fn main<'b>(
+    a: &'b mut int[4],
+    i: own int,
+    j: own int
+) -> void {
+    if i != j {
+        let view_i = &mut *a;
+        let pi = element(i, view_i);
+
+        let view_j = &mut *a;
+        let pj = element(j, view_j);
+
+        *pi = 10;
+        *pj = 20;
     }
     return;
 }
 ```
 
-- **Polonius Naive**：对 `array` 和 `equal-index` 均拒绝（无法区分不同数组下标）。
-- **前向 $\Gamma$**：**接受 `array`**（由 `i < k` 与 `k <= j` 推出 `i != j`，从而 `a[i]` 与 `a[j]` 在 SMT 数组槽上互不干扰）；而将 `i < k` 改为 `i <= k`（`equal-index`）后，Z3 立即给出 `i == j` 的冲突可能并**准确拒绝**。
+`element` 函数从一个数组的引用提取特定下标的引用，这里 `view` 和返回值使用相同的 `'a` 的含义是返回值的 loan
+继承自 `view`。
 
-### 3. 部分字段再借用与值精化函数契约（`partial-reborrow` / `take-at`）
+`main` 尝试从输入 `a` 获得两个不同下标处的引用（通过两次将引用再次借出的 reborrow），并使用它们。
+
+然而，该程序无法通过 Polonius 的检查，因为：
+
+1. 两次 reborrow 都尝试借出完整的 `a` 指向的内容，导致它们无法同时存活；
+2. 仅从 `element` 的类型签名，无法得知其实际功能为借出特定下标。
+
+我们的方法通过 1) 给 `element` 编写更精细的签名（即函数契约），2) 在 reborrow 时只借出部分所有权解决：
 
 ```rust
-extern take_at: fn(
-    i: own int ~ Ready(k),
-    a: own int[4] ~ At(k, Ready(x))
-) -> own int ~ Ready(y)
-    requires 0 <= k, k < 4
-    ensures y == x;
+extern element: for<'a> fn(
+    index: own int ~ Ready(k),
+    view: &'a mut int[4] ~ At(k, Ready())
+) -> &'a mut int;
 
-fn main(i: own int ~ Ready(k), input: own int[4]) -> own int ~ Ready(y)
-    requires 0 <= k, k < 4
-    ensures y == 40
+fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> void
+    requires 0 <= i0, i0 < 4, 0 <= j0, j0 < 4, i0 != j0
 {
     let mut a = input;
-    a[i] = 40;
-    let result = take_at(i, a);
-    return result;
+    let whole = &mut a;
+
+    let view_i = reborrow(*whole, At(i, Ready()));
+    let pi = element(i, view_i);
+
+    let view_j = reborrow(*whole, At(j, Ready()));
+    let pj = element(j, view_j);
+
+    *pi = 10;
+    *pj = 20;
+    return;
 }
 ```
 
-函数签名可以精细声明每个参数需要的权限视图（例如仅需第 `k` 个元素 `At(k, Ready(x))`，或仅再借用 pair 左字段 `Pair(Ready(), Empty)`）以及前后件谓词。调用方负责证明权限需求与 `requires`，被调方返回后调用方可利用 `ensures` 继续推理（上例成功证明 `main` 的返回值恒等于 `40`）。
+`~` 后的内容，和 reborrow 的第二个参数指定了所需要的所有权视图，`main` 里的 `requires` 给出了调用该函数须
+满足的前提条件，若放到 `extern` 中，则在调用函数时须确保满足条件。
 
 ---
 
-## 核心思想速览
+## Design Overview
 
-1. **符号状态 $\Gamma = (\text{slots}, \phi)$**：每个可达 CFG 程序点维护一份从绑定/临时槽到 Z3 项的映射 `slots`，以及所有槽共享的路径约束公式 `phi`。
+1. **符号状态 $\Gamma = (\text{slots}, \phi)$**：每个可达 CFG 程序点维护一份从变量（以及临时表达式）到权限树
+的映射 `slots`，以及它们共享的路径约束公式 `phi`。
 2. **类型导向的递归 SMT 权限树**：
    ```text
    Slot(int)       = Empty(cause) | Ready(value, W) | Lent(J, W)
    Slot(pair<A,B>) = Empty(cause) | Pair(Slot(A), Slot(B))
    Slot(array<A>)  = Empty(cause) | Arr(length, header, Array(Int, Slot(A)))
    ```
-   - **$J$（直接借用者集合）**：记录在父节点/所有者叶子上，表示“当前是谁直接借走了我”。
-   - **$W$（依赖集合）**：记录在引用叶子上，表示“我这个引用依赖哪些 loan（含祖先与本次借用）”。
-   - 数组使用 SMT `Array(Int, Slot(A))` 建模，**SMT sort 数量仅由类型深度决定，与数组长度无关**（即使长度为 100,000 也不展开）。
-3. **访问失效 + 延迟报错**：访问所有者或父引用时，收集被访问叶子上的 $J$，所有 $W$ 与之相交的引用叶子即刻变为 `Empty(cause)`；只有当后续程序真正使用该失效引用时才报错。
-4. **守卫合流与循环头抽象**：
-   - 分支合流使用同一个新鲜布尔选择器 `ite(choice, ...)` 合并所有槽与 `phi`，完整保留不同变量之间、槽状态与路径条件之间的相关性。
-   - 循环头构造有限候选谓词集合（由依赖切片自动收集整数阈值与关系守卫），对入口和回边反复过滤以求取归纳不动点，并支持可选的显式 `LoopInvariant`。
+   - $J$（借用者集合）：记录在父节点/所有者叶子上，表示“当前是哪些 loan 对应我的借用”。
+   - $W$（依赖集合）：记录在引用叶子上，表示“我这个引用依赖哪些 loan（含祖先与本次借用）”。
+   - 数组使用 SMT `Array(Int, Slot(A))` 建模，**SMT sort 数量仅由类型深度决定，与数组长度无关**。
+3. **访问失效 + 延迟报错**：访问所有者或父引用时，收集被访问叶子上的 $J$，所有 $W$ 与之相交的引用叶子即刻
+   变为 `Empty(cause)`；当后续程序尝试使用该失效引用时报错。
+4. **合流与循环**：
+   - 分支合流使用一个 Fresh 的 Boolean 选择器 `ite(choice, ...)` 合并所有 $\text{slots}$ 与 $\phi$，完整保留不同变量之间、
+     $\text{slots}$ 状态与路径条件之间的相关性。
+   - 循环开头构造有限候选谓词集合，对入口和回边反复过滤以求取归纳不动点，并支持可选的显式 `LoopInvariant`。
 
 > 完整机制（借用/回收/清理 $W$ 规则、分步状态推演、循环候选与已知语义边界）请参阅 [核心设计详解](docs/design.md)。
 
 ---
 
-## 验证与实验结果
+## Validation and Evaluation
 
-我们在 `experiments/` 中实现了一套完全独立于静态分析器的**具体执行解释器**（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈），并在 113 个程序、381 组输入与外部实现组合上进行系统检验：
+我们在 `experiments/` 中实现了一套完全独立于静态分析器的具体执行解释器（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈）。
+每个程序在给定输入下按配套的外部实现各运行一次。113 个程序合计 381 次具体执行。
 
-| 实验组 | 程序数 | 具体执行组合数 | $\Gamma$ 放行的运行时违规（健全性反例） | 关键观察 |
-|---|---:|---:|---:|---|
-| 核心 `int` / `pair` | 70 | 137 | **0** | Naive 接受的 34 个程序全部被 $\Gamma$ 接受；$\Gamma$ 额外接受 `snapshot-y` |
-| 数组 `array` | 24 | 153 | **0** | 覆盖下标分离、嵌套数组、整块回填、数组头权限与循环重签发 |
-| 外部函数 `extern` | 19 | 91 | **0** | 12 份契约与多实现对照，包含负对照检验 Oracle 责任定位 |
-| **合计** | **113** | **381** | **0** | 所有组合在步数预算内完成，无外部实现违约 |
+| 实验组 | 程序数 | 具体执行组合数 | $\Gamma$ 接受且执行触发 `Violation` 的组合数 |
+|---|---:|---:|---:|
+| 核心 `int` / `pair` | 70 | 137 | **0** |
+| 数组 `array` | 24 | 153 | **0** |
+| 外部函数 `extern` | 19 | 91 | **0** |
+| **合计** | **113** | **381** | **0** |
 
-此外，Python 实现的 Polonius Naive 求解器已通过差分测试与官方 Rust Polonius CLI 的六类输出逐元组比对一致。详见 [实验与验证说明](docs/evaluation.md)。
+`Violation` 表示具体解释器在被测程序中发现借用、移动、权限、类型、返回生命周期或函数契约错误。
+
+此外，在 57 个基线测试程序上，Python Naive 求解器与官方 Rust Polonius CLI 使用相同的输入事实，六张输出关系表逐元组一致。
+
+> 更详细的实验说明与结果分析参阅 [实验与验证说明](docs/evaluation.md)。
 
 ---
 
-## 快速开始
+## Quick Start
 
 ### 环境准备
 
-本项目使用 Python 3.14 与 `z3-solver`（见 [requirements.txt](requirements.txt)）。若需重建虚拟环境，在 `polonius-lab/` 目录下执行：
+本项目使用 Python 3.14 与 `z3-solver`（见 [requirements.txt](requirements.txt)）。若需重建虚拟环境，在 `polonius-with-smt/` 目录下执行：
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-### 运行内置示例
+### 运行内置 demo
 
 使用 `demo` 模块运行单个示例，加上 `--show-code` 可以同时打印程序的可读表面语法，加上 `--list` 查看全部 15 个内置用例：
 
@@ -197,7 +202,7 @@ assert result.loans_at(point, "s") == {"L0"}           # 引用叶上的依赖�
 
 ---
 
-## 文档导航
+## Documentation
 
 | 文档 | 内容简介 |
 |---|---|
