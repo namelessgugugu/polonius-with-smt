@@ -2,7 +2,7 @@
 
 为了避免“静态分析器自己检验自己”的循环论证，`polonius-lab` 建立了三层独立验证体系：
 
-1. **单元测试（`tests/`）** 共 10 个模块、136 个测试方法，覆盖 AST、Pretty-Printer、逻辑权限树、循环提示、契约边界与状态转移。另有 5 个可单独运行的 [AST doctest 示例](../frontend/lab_ast.py)。
+1. **单元测试（`tests/`）**：共 10 个模块、136 个测试方法，覆盖 AST、Pretty-Printer、逻辑权限树、循环提示、契约边界与状态转移；另有 5 个可单独运行的 [AST doctest 示例](../frontend/lab_ast.py)；
 2. **独立具体解释器 Oracle（`experiments/`）**：在 113 个程序、381 组具体输入与外部实现上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度；
 3. **官方 Rust Polonius CLI 差分测试（[test_baseline.py](../tests/test_baseline.py)）**：将本项目 Python 版 Naive 求解器与官方 Rust Polonius 源码编译出的二进制逐元组比对，确保基线实现零偏差。
 

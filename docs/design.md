@@ -152,7 +152,7 @@ phi'      = ite(choice, phi_1,      phi_2)
   - `.loans`：返回所有可能出现在 $W$ 中的依赖 loan；
   - `.roots`：由可能出现在 $W$ 中的 loan 追溯底层存储来源（局部绑定或输入生命周期）；
 - `result.loans_at(point, name)`：等价于 `result.slot_at(point, name).loans` 的便捷查询；
-- `result.proves_at(point, compare_expr)` 检查 $\Gamma$ 能否证明给定的整数比较。查询使用和源程序一样的解引用与投影规则，例如通过 `Deref(r)` 读取引用指向的整数。类型错误会抛出 `ProgramError`。
+- `result.proves_at(point, compare_expr)`：查询该程序点的 $\Gamma$ 能否证明给定的整数比较（遵循与源程序一致的解引用与投影规则，例如需用 `Deref(r)` 读取引用指向的整数；类型错误会抛出 `ProgramError`）；
 - `result.diagnostics`：按程序点排序的诊断列表，区分 `move`、`borrow`、`lifetime`、`contract`、`invariant` 五类错误。
 
 ### 调试循环头候选谓词
