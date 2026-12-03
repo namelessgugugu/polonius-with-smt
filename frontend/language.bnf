@@ -34,14 +34,10 @@
 
 # 两种数组写法共用 AST 节点 Array(element, length)。int[N] 是 Array(IntType(), N) 的表面简写。
 
-<view>        ::= "~" <node> | "@{" <paths> "}" | ε
-<paths>       ::= <field-path> | <field-path>, <paths>
-<field-path>  ::= <field> | <field> <field-path>
-<field>       ::= .0 | .1
+<view>        ::= "~" <node> | ε
 
-# 省略 <view> 表示 Full。@{...} 是 pair 字段视图的简写，路径必须存在。
-# 例如 pair<pair<int, int>, int[4]>@{.0.1, .1} 授予一个整数和整个数组。
-# 一条路径包含它的整棵子树。@{.0} 与 @{.0.0, .0.1} 在这个类型上等价。
+# 省略 <view> 表示 Full。对 pair<pair<int, int>, int[4]>，
+# 视图 Pair(Pair(Empty, Ready()), Full) 交付 .0.1 的整数和 .1 的整个数组。
 
 # 权限需求及值快照
 
@@ -108,8 +104,8 @@
 
 # 示例
 
-#   extern take_right: fn(p: own pair<int, int>@{.1}) -> void;
-#   extern first: for<'a> fn(r: &'a mut pair<int, int>@{.0}) -> &'a mut int;
+#   extern take_right: fn(p: own pair<int, int> ~ Pair(Empty, Ready())) -> void;
+#   extern first: for<'a> fn(r: &'a mut pair<int, int> ~ Pair(Ready(), Empty)) -> &'a mut int;
 #   extern touch: for<'a> fn(p: &'a mut int) -> void;
 #
 #   fn main(input: own int[4]) -> void {

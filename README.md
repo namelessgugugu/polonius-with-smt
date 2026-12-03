@@ -168,8 +168,6 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m demo branch --engine baseline
 ```
 
-> 兼容提示：旧入口 `python -m baseline_demo ...` 仍然保留并转发到 `demo`。
-
 ### 运行测试与批量对照实验
 
 ```powershell

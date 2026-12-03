@@ -52,7 +52,8 @@ def reborrow_snapshot() -> Program:
 def pair_split() -> Program:
     """Passing the whole owner p invalidates existing field borrow r, unlike explicit partial reborrow."""
     data = Pair(IntType(), IntType())
-    left, right = Own(data, {(0,)}), Own(data, {(1,)})
+    left = Own(data, need=PairNode(Ready(), Empty()))
+    right = Own(data, need=PairNode(Empty(), Ready()))
     take_right = Extern("take_right", Signature((), (Param("right", right),), None))
     both = Extern("both", Signature((), (Param("left", left), Param("right", right)), None))
     p, r = Var("p"), Var("r")

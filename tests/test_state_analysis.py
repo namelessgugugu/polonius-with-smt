@@ -5,7 +5,7 @@ import z3
 
 from baseline import analyze as baseline
 from baseline.loan_analysis import solve
-from baseline_demo import affine, array, branch, guard, loop, reborrow_snapshot
+from demo import affine, array, branch, guard, loop, reborrow_snapshot
 from frontend.lab_ast import (
     Add, Array, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntType,
     Let, MutRef, Own, Pair, Param, Program, Signature, Var, While,
@@ -138,7 +138,7 @@ class SymbolicStateTests(unittest.TestCase):
         self.assertFalse(result.proves_at(p, Compare("==", x, 4)))
         q = result.point_at("body[4]", "eval")
         self.assertEqual(result.slot_at(q, "x").type_text, "†int")
-        self.assertEqual(result.slot_at(q, "r").presence, "empty")
+        self.assertEqual(result.slot_at(q, "r").status, "empty")
         end = result.point_at("return", "exit_value")
         self.assertEqual(result.slot_at(end, "s").invalidated_by, {"L0"})
         for k in (4, 6):
@@ -213,7 +213,7 @@ class SymbolicStateTests(unittest.TestCase):
         before = result.point_at("body[4]", "write")
         after = result.point_at("body[5]", "eval")
         self.assertFalse(result.slot_at(before, "r").invalidated_by)
-        self.assertEqual(result.slot_at(after, "r").presence, "empty")
+        self.assertEqual(result.slot_at(after, "r").status, "empty")
         self.assertEqual(result.slot_at(after, "r").invalidated_by, {"L0"})
         self.assertEqual(result.slot_at(result.point_at("body[5]", "write"), "r").invalidated_by, {"L0"})
         refilled = result.point_at("body[6]", "write")
@@ -236,7 +236,7 @@ class SymbolicStateTests(unittest.TestCase):
         result = analyze(tree)
         p = result.point_at("return", "eval")
         self.assertTrue(result.accepted)
-        self.assertEqual(result.slot_at(p, "p").presence, "full")
+        self.assertEqual(result.slot_at(p, "p").status, "ready")
         self.assertEqual(result.slot_at(p, "p").loans, {"I_p"})
         self.assertEqual(result.slot_at(p, "p").roots, {Root("input", "a")})
 
@@ -368,7 +368,7 @@ class RefinementTests(unittest.TestCase):
         result = analyze(guard())
         self.assertTrue(result.accepted, result.diagnostics)
         p = result.point_at("body[2].then[1]", "condition")
-        self.assertEqual(result.slot_at(p, "n").presence, "empty")
+        self.assertEqual(result.slot_at(p, "n").status, "empty")
         self.assertTrue(result.proves_at(p, Compare("<", 0, Deref(r))))
         self.assertEqual(set(result.excluded), {(p, result.point_at("body[2].then[1]", "false"))})
         bad = analyze(guard(False))

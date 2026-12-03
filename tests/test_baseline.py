@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from baseline import ProgramError, analyze
-from baseline_demo import affine, array, branch, guard, loop, reborrow_snapshot
+from baseline import Facts, ProgramError, analyze, solve
+from demo import affine, array, branch, guard, loop, reborrow_snapshot
 from frontend.lab_ast import (
     Add, Array, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntType,
     Let, Len, MutRef, Own, Pair, Param, Program, Signature, Sub, Var, While,
@@ -146,6 +146,34 @@ def cases():
 
 
 class BaselineTests(unittest.TestCase):
+    def test_pruned_facts_keep_events_at_an_isolated_point(self):
+        facts = Facts(
+            cfg_edge={("P0", "P1")}, universal_region={"U", "V"},
+            var_used_at={("x", "P0")}, use_of_var_derefs_origin={("x", "b")},
+            subset_base={("a", "b", "P0"), ("U", "V", "P0")},
+            loan_issued_at={("a", "L", "P0")}, loan_invalidated_at={("P0", "L")},
+        )
+        result = solve(facts.on_cfg({"P0"}, set()))
+        self.assertEqual(result.origin_live_on_entry, {("P0", "b")})
+        self.assertEqual(result.origin_contains_loan_at, {("P0", "a", "L"), ("P0", "b", "L")})
+        self.assertEqual(result.loan_live_at, {("P0", "L")})
+        self.assertEqual(result.errors, {("P0", "L")})
+        self.assertEqual(result.subset_errors, {("P0", "U", "V")})
+
+    def test_return_source_requires_an_existing_subobject(self):
+        empty_array = Array(INT, 0)
+
+        def declaration(source, result):
+            sig = Signature(("a",), (Param("p", MutRef("a", source)),), MutRef("a", result))
+            return program((), externs=(Extern("select", sig),))
+
+        for source in (empty_array, Pair(empty_array, empty_array)):
+            with self.subTest(source=source), self.assertRaisesRegex(ProgramError, "no compatible input"):
+                analyze(declaration(source, INT))
+        for source, result in ((empty_array, empty_array), (Pair(empty_array, INT), INT), (Array(INT, 1), INT)):
+            with self.subTest(source=source, result=result):
+                self.assertTrue(analyze(declaration(source, result)).accepted)
+
     def test_array_calls_check_element_type_and_length(self):
         def example(actual, formal):
             field = Field(Var("record"), 0)

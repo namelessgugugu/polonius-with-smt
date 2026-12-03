@@ -62,7 +62,7 @@ print(format_program(take_at()))
 | `Arr(h, P, header=False, length=None)` | `Arr(h ↦ P[, header][, length = n])` | 对每个界内下标 `h` 递归描述需求 `P`；内部 `Ready("xs")` 绑定为可下标索引的数组快照 `xs[h]` |
 | `When(test, yes, no=Empty())` | `if test then yes else no` | 根据纯比较 `test` 条件选择需求，常与 `Arr` 配合描述前缀/后缀/区间权限 |
 
-> **旧简写兼容**：对 `pair` 类型还支持字段视图简写 `Own(pair_type, {(0,)})`（表面语法 `@{.0}`），降级时会自动转换成等价的 `PairNode` 需求。
+对 `pair<int, int>`，只交付左字段的签名写作 `own pair<int, int> ~ Pair(Ready(), Empty)`。对应的 AST 是 `Own(pair_type, need=PairNode(Ready(), Empty()))`。
 
 ### 示例：用 `Arr` + `When` 描述数组前缀权限
 

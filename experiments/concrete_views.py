@@ -110,20 +110,6 @@ def evaluate(expr, names):
     return left + right if isinstance(expr, a.Add) else left - right
 
 
-def demand(mode):
-    if mode.fields is None:
-        return mode.need if mode.need is not None else a.Full()
-
-    def fields(typ, paths):
-        if not paths:
-            return a.Empty()
-        if isinstance(typ, a.Pair):
-            return a.PairNode(*(fields(child, [path[1:] for path in paths if path[0] == i])
-                                for i, child in enumerate((typ.first, typ.second))))
-        return a.Full()
-    return fields(mode.data, mode.fields)
-
-
 def free_names(node):
     """Which source bindings must be observed before a partial reborrow issues its tag?"""
     def terms(expr):

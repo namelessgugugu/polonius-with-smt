@@ -7,34 +7,6 @@ from frontend import lab_ast as a
 from frontend.control_flow import ProgramError
 
 
-@cache
-def subobjects(source, target):
-    """Static paths to compatible subobjects. None stands for a symbolic in-bounds index."""
-    if source == target:
-        return ((),)
-    if isinstance(source, a.Pair):
-        return tuple((i, *path) for i, t in enumerate((source.first, source.second)) for path in subobjects(t, target))
-    if isinstance(source, a.Array) and source.length:
-        return tuple((None, *path) for path in subobjects(source.element, target))
-    return ()
-
-
-def demand(mode):
-    if mode.need is not None:
-        return mode.need
-    if mode.fields is None:
-        return a.Full()
-
-    def mask(data, paths):
-        if not paths:
-            return a.Empty()
-        if paths == a.leaf_paths(data):
-            return a.Full()
-        return a.PairNode(*(mask(child, {p[1:] for p in paths if p[0] == i})
-                            for i, child in enumerate((data.first, data.second))))
-    return mask(mode.data, mode.mask)
-
-
 def possible_sources(source, result):
     """Rule out statically impossible projections. Dependent demands are checked on logical terms."""
     if not isinstance(source, a.MutRef) or source.lifetime != result.lifetime:
@@ -73,15 +45,15 @@ def possible_sources(source, result):
         return True
 
     valid = []
-    for path in subobjects(source.data, result.data):
-        view = demand(source)
+    for path in a.subobjects(source.data, result.data):
+        view = source.need
         for step in path:
             if isinstance(view, a.When):
                 # The runtime candidate obligation checks the entire conditional tree.
                 view = a.Full()
                 break
             view = child(view, step)
-        if supplies(view, demand(result), result.data):
+        if supplies(view, result.need, result.data):
             valid.append(path)
     return tuple(valid)
 
@@ -217,13 +189,13 @@ def validate(sig, name):
     scope = {}
     for param in sig.params:
         captures = {}
-        validate_node(demand(param.mode), param.mode.data, scope, captures)
+        validate_node(param.mode.need, param.mode.data, scope, captures)
         scope.update(captures)
     for condition in sig.requires:
         check_condition(condition, scope)
     if sig.result is not None:
         captures = {}
-        validate_node(demand(sig.result), sig.result.data, scope, captures)
+        validate_node(sig.result.need, sig.result.data, scope, captures)
         scope.update(captures)
     for condition in sig.ensures:
         check_condition(condition, scope)

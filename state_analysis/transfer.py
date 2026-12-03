@@ -10,13 +10,13 @@ from frontend import lab_ast as a
 
 from . import logical_tree as lt
 from . import refined_ir as ir
-from .contracts import demand, possible_sources
+from .contracts import possible_sources
 from .logical_tree import (
     INT, NO_LOANS, S, Capture, both, carries, either, empty, ite, lent_by, simp, sort, watches,
 )
-from .smt_context import Gamma, LoanInfo, Root, SmtContext
+from .smt_context import Gamma, Root, SmtContext
 
-__all__ = ["Gamma", "LoanInfo", "Location", "Root", "Transfer"]
+__all__ = ["Location", "Transfer"]
 
 
 @dataclass
@@ -53,7 +53,7 @@ class Transfer(SmtContext):
             if isinstance(binding.mode, a.MutRef):
                 initial_w = z.SetAdd(initial_w, self.loan_ids[f"I_{name}"])
             actual = lt.full(self.data(binding.key), initial_w)
-            term, ok, caps = lt.weaken(self.data(binding.key), actual, demand(binding.mode), self.entry_names)
+            term, ok, caps = lt.weaken(self.data(binding.key), actual, binding.mode.need, self.entry_names)
             gamma.slots[binding.key] = term
             self.entry_names.update(caps)
             gamma.phi = both(gamma.phi, ok)
@@ -278,7 +278,7 @@ class Transfer(SmtContext):
                 # The callee may change a value which controls the *result's* own Node demand.
                 # Pick post-call values before selecting that view; keep the pre-call snapshots in names.
                 post = lt.walk(data, term, lambda v, cs: ite(S.is_ready(v), S.ready(lt.fresh_int(cs, binders), watches(v)), v))
-                view, valid, _ = lt.weaken(data, post, demand(result), names)
+                view, valid, _ = lt.weaken(data, post, result.need, names)
                 valid = both(ok, valid)
                 alternatives.append((view, valid))
                 possible.append(simp(z.Exists(binders, valid)) if binders else valid)
@@ -301,7 +301,7 @@ class Transfer(SmtContext):
                 gamma,
                 self.data(key),
                 self.get(gamma, key),
-                demand(param.mode),
+                param.mode.need,
                 names,
                 f"{op.name}: argument {param.name} cannot supply its demand",
             )
@@ -313,7 +313,7 @@ class Transfer(SmtContext):
             data = self.data(op.target)
             raw = (self.opaque_source(gamma, op.sig, actuals, names)
                    if isinstance(op.sig.result, a.MutRef) else lt.full(data))
-            term, ok, caps = lt.weaken(data, raw, demand(op.sig.result), names)
+            term, ok, caps = lt.weaken(data, raw, op.sig.result.need, names)
             gamma.phi = both(gamma.phi, ok)
             gamma.slots[op.target] = term
             names.update(caps)
@@ -328,7 +328,7 @@ class Transfer(SmtContext):
             data = mode.data
             raw = (self.get(gamma, op.value.name) if isinstance(op.value, a.Var)
                    else S.ready(self.scalar(gamma, op.value), NO_LOANS))
-            term, caps = self.grant(gamma, data, raw, demand(mode), names, "return value cannot supply its demand")
+            term, caps = self.grant(gamma, data, raw, mode.need, names, "return value cannot supply its demand")
             names.update(caps)
             if isinstance(mode, a.MutRef):
                 def allowed(leaf: z.ExprRef) -> z.BoolRef:

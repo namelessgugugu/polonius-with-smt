@@ -128,7 +128,6 @@ flowchart TB
 | 文件 / 目录 | 职责 |
 |---|---|
 | [demo.py](../demo.py) | 统一命令行入口，内置 15 个对比示例，支持 `--show-code`、`--list`、`--engine`、`--facts` |
-| [baseline_demo.py](../baseline_demo.py) | 向后兼容的旧入口（转发至 `demo.py`） |
 | [experiments/concrete.py](../experiments/concrete.py) · [concrete_views.py](../experiments/concrete_views.py) | 独立具体执行解释器与动态引用栈 / 契约核对 |
 | [experiments/cases.py](../experiments/cases.py) · [borrow_check.py](../experiments/borrow_check.py) | 113 个系统生成的实验用例与批量对照脚本 |
 | `tests/` | 10 个单元测试模块，覆盖语言前端、Pretty-Printer、Naive 差分、逻辑槽、契约、循环提示与具体实验 |

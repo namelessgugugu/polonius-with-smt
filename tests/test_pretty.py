@@ -31,8 +31,8 @@ class PrettyPrinterTests(unittest.TestCase):
 
     def test_pair_field_views_and_partial_reborrow(self):
         split_text = format_program(pair_split())
-        self.assertIn("own pair<int, int>@{.1}", split_text)
-        self.assertIn("own pair<int, int>@{.0}", split_text)
+        self.assertIn("own pair<int, int> ~ Pair(Empty, Ready())", split_text)
+        self.assertIn("own pair<int, int> ~ Pair(Ready(), Empty)", split_text)
 
         reborrow_text = format_program(partial_reborrow())
         self.assertIn("(*p).1 = 7;", reborrow_text)

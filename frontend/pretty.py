@@ -90,11 +90,8 @@ def format_value_type(mode: a.ValueType) -> str:
     else:
         raise TypeError(f"Unsupported value type: {mode!r}")
 
-    if mode.need is not None:
+    if not isinstance(mode.need, a.Full):
         return f"{base} ~ {format_node(mode.need)}"
-    if mode.fields is not None:
-        paths = ", ".join("".join(f".{step}" for step in path) for path in sorted(mode.fields))
-        return f"{base}@{{{paths}}}"
     return base
 
 

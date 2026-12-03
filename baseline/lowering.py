@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from frontend import lab_ast as ast
 from frontend.control_flow import (
@@ -17,14 +17,13 @@ from .loan_analysis import Facts, Output
 @dataclass
 class Lowered(ControlFlowGraph):
     facts: Facts = field(init=False)
-    partial_signatures: bool = False
 
     def __post_init__(self) -> None:
         self.facts = Facts(cfg_edge=self.edges)
 
     def require_naive_language(self) -> None:
-        if self.partial_signatures or any(spec is not None for spec in self.loop_headers.values()):
-            raise ProgramError("Polonius Naive models whole signatures. Use refined for field views, Node contracts and invariants.")
+        if any(spec is not None for spec in self.loop_headers.values()):
+            raise ProgramError("loop invariants require the refined engine")
 
 
 @dataclass
@@ -42,22 +41,6 @@ def _compatible(actual: ast.ValueType | None, expected: ast.ValueType | None) ->
     if actual is None or expected is None:
         return actual is expected
     return type(actual) is type(expected) and actual.data == expected.data
-
-
-def _return_prefixes(source: ast.MutRef, result: ast.MutRef) -> tuple[ast.FieldPath, ...]:
-    """Every single subobject an opaque function could return under its contract."""
-    if source.lifetime != result.lifetime:
-        return ()
-
-    def visit(data: ast.DataType, prefix: ast.FieldPath):
-        if data == result.data or (isinstance(data, ast.Array) and data.element == result.data):
-            if all(prefix + p in source.mask for p in result.mask):
-                yield prefix
-        elif isinstance(data, ast.Pair):
-            yield from visit(data.first, (*prefix, 0))
-            yield from visit(data.second, (*prefix, 1))
-
-    return tuple(visit(source.data, ()))
 
 
 def _is_data(data: ast.DataType) -> bool:
@@ -83,13 +66,13 @@ class NaiveLowering(StructuredLowering[Lowered]):
         modes = [p.mode for p in sig.params]
         if result is not None:
             modes.append(result)
-        if sig.requires or sig.ensures or any(mode.need is not None for mode in modes):
+        if sig.requires or sig.ensures or any(not isinstance(mode.need, ast.Full) for mode in modes):
             raise ProgramError(f"{name}: Node contracts require the refined engine")
         if any(not _is_data(mode.data) for mode in modes):
             raise ProgramError(f"{name}: expected int, an int array or a pair of data")
-        self.ir.partial_signatures |= any(mode.fields is not None for mode in modes)
         if isinstance(result, ast.MutRef):
-            if not any(isinstance(p.mode, ast.MutRef) and _return_prefixes(p.mode, result) for p in sig.params):
+            if not any(isinstance(p.mode, ast.MutRef) and p.mode.lifetime == result.lifetime
+                       and ast.subobjects(p.mode.data, result.data) for p in sig.params):
                 raise ProgramError(f"{name}: returned borrow has no compatible input")
 
     def bind(self, name: str, mode: ast.ValueType, mutable: bool, env: Environment) -> Binding:
@@ -109,13 +92,6 @@ class NaiveLowering(StructuredLowering[Lowered]):
         self.facts.var_used_at.add((part.path.root, point))
         self.facts.path_accessed_at_base.add((part.path.root, point))
 
-    def access_view(self, point: str, path: PlacePath, mode: ast.ValueType, *, cover: bool = False) -> None:
-        paths = (path,) if mode.fields is None else tuple(path.fields(p) for p in sorted(mode.mask))
-        for selected in paths:
-            self.accesses[selected].add(point)
-            if cover:
-                self.overwrites[selected].add(point)
-
     def place(self, expr: ast.Place, env: Environment, point: str) -> PlaceInfo:
         site = self.ir.points[point].site
         if isinstance(expr, ast.Var):
@@ -124,14 +100,12 @@ class NaiveLowering(StructuredLowering[Lowered]):
             raise ProgramError(f"{site}: expected a place")
         base = self.place(expr.place, env, point)
         if isinstance(expr, ast.Deref) and isinstance(base.mode, ast.MutRef):
-            return PlaceInfo(base.path.project("*"), ast.Own(base.mode.data, base.mode.fields), True, ast.Deref(base.expr))
+            return PlaceInfo(base.path.project("*"), ast.Own(base.mode.data), True, ast.Deref(base.expr))
         if isinstance(base.mode, ast.Own):
             data = base.mode.data
             if isinstance(expr, ast.Field) and isinstance(data, ast.Pair):
                 part = (data.first, data.second)[expr.index]
-                selected = frozenset(p[1:] for p in base.mode.mask if p[0] == expr.index)
-                fields = selected if selected and selected != ast.leaf_paths(part) else None
-                return PlaceInfo(base.path.project(f".{expr.index}"), ast.Own(part, fields), base.writable,
+                return PlaceInfo(base.path.project(f".{expr.index}"), ast.Own(part), base.writable,
                                  ast.Field(base.expr, expr.index))
             if isinstance(expr, ast.Index) and isinstance(data, ast.Array):
                 term = self.observe(expr.index, env, point)
@@ -167,16 +141,15 @@ class NaiveLowering(StructuredLowering[Lowered]):
         key = part.path.root
         if expected is not None and not _compatible(part.mode, expected):
             raise ProgramError(f"{self.ir.points[point].site}: incompatible argument or return type")
-        mode = part.mode if expected is None else replace(part.mode, fields=expected.fields)
         self.use(part, point)
         self.facts.path_moved_at_base.add((key, point))
         if isinstance(part.mode, ast.MutRef):
-            self.access_view(point, part.path.project("*"), mode)
+            self.accesses[part.path.project("*")].add(point)
             temp = self.ref_temp(point)
             self.facts.subset_base.add((self.ir.bindings[key].origin, temp, point))
-            return RValue(mode, ast.Var(temp))
-        self.access_view(point, part.path, mode)
-        return RValue(mode, part.expr)
+            return RValue(part.mode, ast.Var(temp))
+        self.accesses[part.path].add(point)
+        return RValue(part.mode, part.expr)
 
     def call(self, expr: ast.Call, env: Environment, site: str) -> RValue:
         sig = self.call_signature(expr, site)
@@ -205,11 +178,8 @@ class NaiveLowering(StructuredLowering[Lowered]):
             part = self.place(expr.place, env, point)
             if not part.writable or not isinstance(part.mode, ast.Own):
                 raise ProgramError(f"{site}: mutable borrow requires writable data")
-            view = part.mode
-            if isinstance(expected, ast.MutRef) and expected.data == part.mode.data:
-                view = ast.Own(part.mode.data, expected.fields)
             self.use(part, point)
-            self.access_view(point, part.path, view)
+            self.accesses[part.path].add(point)
             temp = self.ref_temp(point)
             if part.path.parts[:1] == ("*",):
                 parent = self.ir.bindings[part.path.root].origin
@@ -217,7 +187,7 @@ class NaiveLowering(StructuredLowering[Lowered]):
             issued = self.point(site, "issue", env)
             loan = self.record_loan(site, expr.place, part.path)
             self.facts.loan_issued_at.add((temp, loan, issued))
-            return RValue(ast.MutRef(temp, part.mode.data, view.fields), ast.Var(temp))
+            return RValue(ast.MutRef(temp, part.mode.data), ast.Var(temp))
         if isinstance(expr, (ast.Var, ast.Field, ast.Index, ast.Deref)):
             return self.take(expr, env, point, expected=expected)
         return RValue(INT, self.owned_integer(expr, env, point, "eval"))
@@ -239,19 +209,13 @@ class NaiveLowering(StructuredLowering[Lowered]):
             target = self.place(stmt.target, env, point)
             if not target.writable or not _compatible(item.mode, target.mode):
                 raise ProgramError(f"{site}: assignment to immutable or incompatible destination")
-            if target.path.parts:
-                # Writing a place overwrites the entire named subobject.
-                target = replace(target, mode=ast.Own(target.mode.data))
-            if not target.mode.mask <= item.mode.mask:
-                raise ProgramError(f"{site}: assigned value does not provide all destination fields")
         root = target.path.root
         if target.path.parts:
             self.use(target, point)
         if isinstance(stmt, ast.Assign):
             if isinstance(target.mode, ast.Own):
-                self.access_view(point, target.path, target.mode, cover=True)
-            else:
-                self.overwrites[target.path].add(point)
+                self.accesses[target.path].add(point)
+            self.overwrites[target.path].add(point)
         if not target.path.parts:
             self.facts.var_defined_at.add((root, point))
             self.facts.path_assigned_at_base.add((root, point))

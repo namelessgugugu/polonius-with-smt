@@ -256,7 +256,7 @@ def weaken(data, t, need, names):
             left, right = children(data, t)
             l = go(*left, pats[0], env, both(allowed, exists), coords)
             r = go(*right, pats[1], env | captures, both(allowed, exists), coords)
-            return s.pair(l[0], r[0]), both(exists, l[1], r[1])
+            return ite(exists, s.pair(l[0], r[0]), t), both(exists, l[1], r[1])
         n, head, elems = s.length(t), s.header(t), s.elems(t)
         requested = isinstance(pat, a.Full) or pat.header
         ok = both(exists, n == data.length, S.is_ready(head) if requested else True)
@@ -265,7 +265,8 @@ def weaken(data, t, need, names):
             k = pure(pat.index, env)
             ok = both(ok, k.defined, domain(k.value, n))
             item, valid = go(data.element, z.Select(elems, k.value), pat.element, env, both(allowed, ok), coords)
-            return s.arr(n, delivered_head, z.Store(z.K(I, empty(data.element)), k.value, item)), both(ok, valid)
+            delivered = s.arr(n, delivered_head, z.Store(z.K(I, empty(data.element)), k.value, item))
+            return ite(exists, delivered, t), both(ok, valid)
         h = index()
         if isinstance(pat, a.Arr) and isinstance(pat.length, str):
             bind(pat.length, n, both(allowed, exists), coords)
@@ -273,7 +274,8 @@ def weaken(data, t, need, names):
         child = pat if isinstance(pat, a.Full) else pat.element
         item, valid = go(data.element, z.Select(elems, h), child, child_env,
                          both(allowed, exists, domain(h, n)), (*coords, h))
-        return s.arr(n, delivered_head, z.Lambda(h, item)), both(ok, forall(h, z.Implies(domain(h, n), valid)))
+        delivered = s.arr(n, delivered_head, z.Lambda(h, item))
+        return ite(exists, delivered, t), both(ok, forall(h, z.Implies(domain(h, n), valid)))
 
     delivered, valid = go(data, t, need, names, z.BoolVal(True), ())
     return simp(delivered), simp(valid), captures

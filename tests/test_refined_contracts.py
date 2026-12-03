@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import z3
 from frontend.control_flow import ProgramError
-from baseline_demo import affine, take_at
+from demo import affine, take_at
 from frontend.lab_ast import (
     Add, Arr, Array, Assign, At, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full,
     ForAllIndex, If, Index, IntType, Len, Let, LoopInvariant, MutRef, Own, Pair, PairNode, Param,
@@ -42,17 +42,40 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(result.proves_at(point, Compare("==", value, value)))
         self.assertTrue(result.reachable_facts().cfg_edge)
 
-    def test_slot_index_accepts_both_keyword_spellings(self):
-        slot = analyze(Program((), sig((("a", Own(A)),)), ())).slot_at("P0", "a")
-        for child in (slot.index_at(0), slot.index_at(i=0), slot.index_at(index=0)):
-            self.assertEqual(child.status, "ready")
-            self.assertTrue(child.term.eq(slot.index_at(0).term))
+    def test_slot_projections_validate_arrays_and_pair_fields(self):
+        data = Array(Pair(INT, INT), 2)
+        slot = analyze(Program((), sig((("a", Own(data)),)), ())).slot_at("P0", "a")
+        pair = slot.index_at(0)
+        self.assertTrue(slot.index_at(index=0).term.eq(pair.term))
+        self.assertEqual(pair.field_at((1,)).status, "ready")
+        for index in (-1, 2, True):
+            with self.subTest(index=index), self.assertRaises(IndexError):
+                slot.index_at(index)
+            with self.subTest(field=index), self.assertRaises(IndexError):
+                pair.field_at((index,))
         with self.assertRaises(TypeError):
-            slot.index_at(0, index=1)
-        with self.assertRaises(TypeError):
-            slot.index_at()
-        with self.assertRaises(IndexError):
-            slot.index_at(i=4)
+            pair.field_at((0, 0))
+
+    def test_proof_queries_check_source_types_before_reading_slots(self):
+        main = sig((("a", Own(A)), ("i", Own(INT)), ("p", MutRef("b", INT))), lifetimes=("b",))
+        result = analyze(Program((), main, ()))
+        for expr in (p, Deref(i), Field(i, 0), Len(i), Index(i, 0), Index(a, a), Add(a, 1), a):
+            with self.subTest(expr=expr), self.assertRaises(ProgramError):
+                result.proves_at("P0", Compare("==", expr, expr))
+        self.assertTrue(result.proves_at("P0", Compare("==", Deref(p), Deref(p))))
+        self.assertTrue(result.proves_at("P0", Compare("==", Len(a), 4)))
+
+    def test_repeated_engine_run_reconstructs_loop_states_and_pruned_edges(self):
+        tree = Program((), sig(), (Let("i", 0, True), While(Compare("<", i, 0), (Assign(i, 1),))))
+        engine = Engine(tree, 1500)
+        first = engine.run()
+        second = engine.run()
+        edge = (first.point_at("body[1]", "condition"), first.point_at("body[1]", "true"))
+        self.assertEqual(first.excluded, {edge: "infeasible guard"})
+        self.assertEqual(second.excluded, first.excluded)
+        self.assertEqual(second.nodes.keys(), first.nodes.keys())
+        self.assertTrue(second.accepted)
+        self.assertNotIn(edge[1], second.nodes)
 
     def test_call_transfers_a_selected_value_across_the_boundary(self):
         tree = take_at()

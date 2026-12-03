@@ -95,7 +95,7 @@ def transitive_subsets(pairs: PairSet) -> PairSet:
     return result
 
 
-def _live_origins(facts: Facts, points: set[str]) -> dict[str, set[str]]:
+def _live_origins(facts: Facts, cfg_points: set[str]) -> dict[str, set[str]]:
     predecessors = _by_first({(b, a) for a, b in facts.cfg_edge})
     live_vars = set(facts.var_used_at)
     todo = deque(live_vars)
@@ -107,7 +107,7 @@ def _live_origins(facts: Facts, points: set[str]) -> dict[str, set[str]]:
                 live_vars.add(item)
                 todo.append(item)
     origins = _by_first(facts.use_of_var_derefs_origin)
-    live = {p: set(facts.universal_region) for p in points}
+    live = defaultdict(set, {p: set(facts.universal_region) for p in cfg_points})
     for var, point in live_vars:
         live[point].update(origins.get(var, ()))
     return live
@@ -132,18 +132,19 @@ def _move_errors(facts: Facts, successors: dict[str, set[str]]) -> PairSet:
 
 def solve(facts: Facts) -> Output:
     """Compute the least fixed point of Naive R1–R9 on the lab facts."""
-    points = {p for edge in facts.cfg_edge for p in edge}
+    cfg_points = {p for edge in facts.cfg_edge for p in edge}
     successors = _by_first(facts.cfg_edge)
-    live = _live_origins(facts, points)
-    subsets = {p: set() for p in points}
-    contents = {p: set() for p in points}
+    live = _live_origins(facts, cfg_points)
+    subsets: dict[str, PairSet] = defaultdict(set)
+    contents: dict[str, PairSet] = defaultdict(set)
     for left, right, point in facts.subset_base:
         subsets[point].add((left, right))
     for origin, loan, point in facts.loan_issued_at:
         contents[point].add((origin, loan))
 
-    todo = deque(sorted(points))
-    queued = set(points)
+    # An isolated point may still issue a loan or introduce a subset after CFG pruning.
+    todo = deque(sorted(cfg_points | subsets.keys() | contents.keys()))
+    queued = set(todo)
     while todo:
         point = todo.popleft()
         queued.remove(point)

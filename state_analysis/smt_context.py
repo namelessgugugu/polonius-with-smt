@@ -115,13 +115,19 @@ class StateQueries:
         """Pure observation for predicates and queries; selector results require constructor guards."""
         if type(expr) is int:
             return INT, S.ready(expr, NO_LOANS), z.BoolVal(True)
-        if isinstance(expr, a.Var):
-            key = bindings[expr.name].key
-            return self.data(key), self.get(gamma, key), z.BoolVal(True)
-        if isinstance(expr, a.Deref):
-            return self.inspect(gamma, expr.place, bindings)
+        if isinstance(expr, (a.Var, a.Deref)):
+            var = expr.place if isinstance(expr, a.Deref) else expr
+            if not isinstance(var, a.Var) or var.name not in bindings:
+                raise a.ProgramError(f"invalid binding in observation: {expr!r}")
+            binding = bindings[var.name]
+            if isinstance(binding.mode, a.MutRef) != isinstance(expr, a.Deref):
+                raise a.ProgramError(f"invalid dereference or bare reference in observation: {expr!r}")
+            return binding.mode.data, self.get(gamma, binding.key), z.BoolVal(True)
         if isinstance(expr, (a.Field, a.Index, a.Len)):
             data, term, ok = self.inspect(gamma, expr.place, bindings)
+            expected = a.Pair if isinstance(expr, a.Field) else a.Array
+            if not isinstance(data, expected):
+                raise a.ProgramError(f"{type(expr).__name__} requires {expected.__name__} data")
             s = sort(data)
             ok = both(ok, z.Not(s.is_empty(term)))
             if isinstance(expr, a.Len):
@@ -134,15 +140,19 @@ class StateQueries:
             if isinstance(expr, a.Field):
                 child_type, child_term = lt.children(data, term)[expr.index]
                 return child_type, child_term, ok
-            _, idx_term, valid = self.inspect(gamma, expr.index, bindings)
+            idx_type, idx_term, valid = self.inspect(gamma, expr.index, bindings)
+            if idx_type != INT:
+                raise a.ProgramError("an array index requires an integer")
             idx_val = S.value(idx_term)
             return (
                 data.element,
                 z.Select(s.elems(term), idx_val),
                 both(ok, valid, S.is_ready(idx_term), lt.domain(idx_val, s.length(term))),
             )
-        _, left, left_ok = self.inspect(gamma, expr.left, bindings)
-        _, right, right_ok = self.inspect(gamma, expr.right, bindings)
+        left_type, left, left_ok = self.inspect(gamma, expr.left, bindings)
+        right_type, right, right_ok = self.inspect(gamma, expr.right, bindings)
+        if left_type != INT or right_type != INT:
+            raise a.ProgramError("arithmetic and comparisons require integers")
         names = {
             "l": Capture(S.value(left), both(left_ok, S.is_ready(left))),
             "r": Capture(S.value(right), both(right_ok, S.is_ready(right))),
@@ -166,8 +176,6 @@ class SmtContext:
         self.inference_solver = z.Solver()
         self.inference_solver.set(timeout=min(timeout, 100) if timeout > 0 else 100)
         self._proofs = _ProofCache()
-        self.cache = self._proofs.answers
-        self.unknown = self._proofs.unknown
 
         loans: dict[int, LoanInfo] = {}
         self.contains_loan = cache(lt.contains_loan)
@@ -263,15 +271,14 @@ class SmtContext:
         tree, ok, caps = lt.weaken(data, term, need, names)
         if self.proves(gamma.phi, ok):
             return tree, caps
-        # A lost reference leaf retains its invalidating loan as diagnostic evidence.
-        cause = ite(sort(data).is_empty(term), sort(data).cause(term), z.IntVal(0))
+        # Only a missing part of the requested view can explain this failure.
+        cause = ite(sort(data).is_empty(tree), sort(data).cause(tree), z.IntVal(0))
         if data != INT:
+            failure = both(gamma.phi, z.Not(ok))
             for loan_id in self.issued:
-                if not self.proves(gamma.phi, self.no_blame(data, term, loan_id)):
+                if not self.proves(failure, self.no_blame(data, tree, loan_id)):
                     cause = z.IntVal(loan_id)
                     break
-            else:
-                cause = z.IntVal(0)
         self.require(gamma, ok, detail, cause=cause)
         return tree, caps
 

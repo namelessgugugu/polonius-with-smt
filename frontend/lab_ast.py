@@ -20,8 +20,7 @@ TypeError: While requires a single Compare node
 
 from __future__ import annotations
 
-from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Literal
 
@@ -53,64 +52,37 @@ class Pair:
 
 type DataType = IntType | Array | Pair
 type FieldPath = tuple[int, ...]
-type FieldMask = frozenset[FieldPath]
 
 
 @cache
-def leaf_paths(data: DataType) -> FieldMask:
-    """Pair leaves. An integer or an entire array occupies one leaf."""
-    if isinstance(data, Pair):
-        return frozenset((i, *tail) for i, child in enumerate((data.first, data.second))
-                         for tail in leaf_paths(child))
-    return frozenset({()})
-
-
-def _normalize_fields(data: DataType, fields: Collection[FieldPath]) -> FieldMask | None:
-    leaves = leaf_paths(data)
-    selected = set()
-    if not isinstance(fields, Collection) or not fields or not isinstance(data, Pair):
-        raise ValueError("A field view requires a pair and at least one field path")
-    for path in fields:
-        if not isinstance(path, tuple) or not path or any(type(i) is not int or i not in (0, 1) for i in path):
-            raise ValueError(f"Invalid pair field path {path!r}")
-        matches = {p for p in leaves if p[:len(path)] == path}
-        if not matches:
-            raise ValueError(f"Field path {path!r} does not exist in {data!r}")
-        selected.update(matches)
-    return None if selected == leaves else frozenset(selected)
-
-
-class _FieldView:
-    """None denotes the full shape. Public masks contain canonical leaf paths."""
-
-    data: DataType
-    fields: Collection[FieldPath] | None
-    need: Node | None
-
-    def __post_init__(self) -> None:
-        if self.fields is not None:
-            if self.need is not None:
-                raise ValueError("Choose a Node demand or a field view")
-            object.__setattr__(self, "fields", _normalize_fields(self.data, self.fields))
-
-    @property
-    def mask(self) -> FieldMask:
-        return leaf_paths(self.data) if self.fields is None else frozenset(self.fields)
+def subobjects(source: DataType, target: DataType) -> tuple[tuple[int | None, ...], ...]:
+    """Type-compatible subobject paths. None denotes an in-bounds array index."""
+    if source == target:
+        return ((),)
+    if isinstance(source, Pair):
+        return tuple((i, *tail) for i, child in enumerate((source.first, source.second))
+                     for tail in subobjects(child, target))
+    if isinstance(source, Array) and source.length:
+        return tuple((None, *tail) for tail in subobjects(source.element, target))
+    return ()
 
 
 @dataclass(frozen=True)
-class Own(_FieldView):
-    data: DataType
-    fields: Collection[FieldPath] | None = None
-    need: Node | None = None
+class Full:
+    """Demand every leaf and every array header."""
 
 
 @dataclass(frozen=True)
-class MutRef(_FieldView):
+class Own:
+    data: DataType
+    need: Node = field(default=Full(), kw_only=True)
+
+
+@dataclass(frozen=True)
+class MutRef:
     lifetime: str
     data: DataType
-    fields: Collection[FieldPath] | None = None
-    need: Node | None = None
+    need: Node = field(default=Full(), kw_only=True)
 
 
 type ValueType = Own | MutRef
@@ -224,11 +196,6 @@ def _require_terms(*terms: Term) -> None:
 @dataclass(frozen=True)
 class Borrow:
     place: Place
-
-
-@dataclass(frozen=True)
-class Full:
-    """Demand every leaf and every array header."""
 
 
 @dataclass(frozen=True)

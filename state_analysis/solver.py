@@ -12,7 +12,8 @@ from . import logical_tree as lt
 from .logical_tree import INT, NO_LOANS, S, both, either, forall, ite, lent_by, simp, sort, watches
 from .loop_hints import value_hints
 from .results import StateAnalysis
-from .transfer import Gamma, Transfer
+from .smt_context import Gamma
+from .transfer import Transfer
 
 
 class Engine(Transfer):
@@ -173,6 +174,12 @@ class Engine(Transfer):
 
     def run(self) -> StateAnalysis:
         """Run the forward priority-queue worklist until all reachable CFG points stabilize."""
+        self.nodes.clear()
+        self.loops.clear()
+        self.candidates.clear()
+        self.failed_invariants.clear()
+        self.errors.clear()
+        self.entry_names.clear()
         succ: dict[str, list[str]] = defaultdict(list)
         for src, dst in self.ir.edges:
             succ[src].append(dst)

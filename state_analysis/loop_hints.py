@@ -5,7 +5,6 @@ from dataclasses import fields, is_dataclass
 from frontend import lab_ast as a
 
 from . import refined_ir as ir
-from .contracts import demand
 
 
 def _walk(expr):
@@ -84,7 +83,7 @@ def value_hints(cfg, head, main, header_slots):
                 uses[source].add(target)
 
     entry = cfg.points["P0"].bindings
-    params = [(demand(param.mode), (entry[param.name].key,)) for param in main.params]
+    params = [(param.mode.need, (entry[param.name].key,)) for param in main.params]
     for slots, bounds in _contract_tests(params, main.requires):
         condition("P0", slots, bounds)
     for p, ops in cfg.operations.items():
@@ -108,7 +107,7 @@ def value_hints(cfg, head, main, header_slots):
                     condition(p, slots, bounds)
             elif isinstance(op, (ir.Apply, ir.Finish)):
                 if isinstance(op, ir.Apply):
-                    views = [(demand(param.mode), (arg,)) for param, arg in zip(op.sig.params, op.args)]
+                    views = [(param.mode.need, (arg,)) for param, arg in zip(op.sig.params, op.args)]
                     result = (op.target,) if op.target else ()
                     if op.target:
                         define(p, op.target, op.args)
@@ -118,7 +117,7 @@ def value_hints(cfg, head, main, header_slots):
                     result = _names(op.value)
                     tests = op.sig.ensures
                 if op.sig.result is not None:
-                    views.append((demand(op.sig.result), result))
+                    views.append((op.sig.result.need, result))
                 for slots, bounds in _contract_tests(views, tests):
                     condition(p, slots, bounds)
 
