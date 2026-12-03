@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 650" width="1060" height="650" role="img" aria-label="state_analysis 内部流水线">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .frame { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; }
+      .node-entry { fill: #f1f5f9; stroke: #64748b; stroke-width: 1.5; }
+      .node-core { fill: #ffffff; stroke: #4f46e5; stroke-width: 1.5; }
+      .node-helper { fill: #f8fafc; stroke: #64748b; stroke-width: 1.4; stroke-dasharray: 5 4; }
+      .node-query { fill: #ecfdf5; stroke: #059669; stroke-width: 1.5; }
+      .node-out { fill: #eef2ff; stroke: #4338ca; stroke-width: 1.6; }
+
+      .title { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13.5px; font-weight: 700; fill: #0f172a; text-anchor: middle; }
+      .title-code { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 12.5px; font-weight: 700; fill: #1e293b; text-anchor: middle; }
+      .sub { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #475569; text-anchor: middle; }
+      .sub-code { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 10.8px; fill: #475569; text-anchor: middle; }
+      .edge-label { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11px; fill: #475569; text-anchor: middle; }
+
+      .edge { fill: none; stroke: #475569; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .edge-core { fill: none; stroke: #4f46e5; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .edge-dash { fill: none; stroke: #64748b; stroke-width: 1.4; stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round; }
+      .edge-query { fill: none; stroke: #059669; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+
+    <marker id="arr-core" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5" />
+    </marker>
+    <marker id="arr-dash" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#64748b" />
+    </marker>
+    <marker id="arr-query" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1060" height="650" rx="12" />
+  <rect class="frame" x="6" y="6" width="1048" height="638" rx="10" />
+
+  <!-- Row 1: Program AST -->
+  <rect class="node-entry" x="420" y="24" width="220" height="44" rx="22" />
+  <text class="title" x="530" y="51">Program AST</text>
+
+  <!-- Row 2: contracts.py -->
+  <rect class="node-core" x="320" y="96" width="420" height="56" rx="8" />
+  <text class="title-code" x="530" y="119">contracts.py</text>
+  <text class="sub" x="530" y="139">静态校验签名、Node 视图与快照作用域</text>
+
+  <!-- Row 3: refined_ir.py -->
+  <rect class="node-core" x="320" y="180" width="420" height="56" rx="8" />
+  <text class="title-code" x="530" y="203">refined_ir.py</text>
+  <text class="sub" x="530" y="223">生成 RefinedCFG 与按求值顺序排列的 Operation</text>
+
+  <!-- Row 4: smt_context.py · SmtContext & StateQueries -->
+  <rect class="node-core" x="320" y="264" width="420" height="64" rx="8" />
+  <text class="title-code" x="530" y="290">smt_context.py · SmtContext</text>
+  <text class="sub" x="530" y="312">loan 注册表 · 主求解器与候选求解器 · 诊断记录</text>
+
+  <rect class="node-query" x="790" y="264" width="244" height="78" rx="8" />
+  <text class="title-code" x="912" y="290">StateQueries</text>
+  <text class="sub" x="912" y="310">槽与 loan 查询 · 纯表达式观察</text>
+  <text class="sub" x="912" y="328">复用主求解器与证明缓存</text>
+
+  <!-- Left helper: logical_tree.py -->
+  <rect class="node-helper" x="26" y="310" width="246" height="82" rx="8" />
+  <text class="title-code" x="149" y="336">logical_tree.py</text>
+  <text class="sub" x="149" y="357">类型导向 SMT Datatype</text>
+  <text class="sub-code" x="149" y="376">weaken · update_selected</text>
+
+  <!-- Row 5: transfer.py · Transfer -->
+  <rect class="node-core" x="320" y="358" width="420" height="72" rx="8" />
+  <text class="title-code" x="530" y="382">transfer.py · Transfer</text>
+  <text class="sub-code" x="530" y="401">entry · location · touch · reclaim · release</text>
+  <text class="sub-code" x="530" y="418">kill_unborrowed · lend · write · apply · finish</text>
+
+  <!-- Left helper: loop_hints.py -->
+  <rect class="node-helper" x="26" y="458" width="246" height="66" rx="8" />
+  <text class="title-code" x="149" y="484">loop_hints.py</text>
+  <text class="sub" x="149" y="505">绑定依赖切片（整数阈值与守卫）</text>
+
+  <!-- Row 6: solver.py · Engine -->
+  <rect class="node-core" x="320" y="458" width="420" height="66" rx="8" />
+  <text class="title-code" x="530" y="484">solver.py · Engine</text>
+  <text class="sub" x="530" y="505">优先级工作表 · 守卫合流 merge · 循环头候选过滤</text>
+
+  <!-- Row 7: results.py · StateAnalysis / SlotView -->
+  <rect class="node-out" x="320" y="564" width="714" height="62" rx="8" />
+  <text class="title-code" x="677" y="589">results.py · StateAnalysis / SlotView</text>
+  <text class="sub-code" x="677" y="611">slot_at · loans_at · proves_at · reachable_facts</text>
+
+  <!-- Core vertical spine edges -->
+  <path class="edge-core" d="M 530 68 L 530 93" marker-end="url(#arr-core)" />
+  <path class="edge-core" d="M 530 152 L 530 177" marker-end="url(#arr-core)" />
+  <path class="edge-core" d="M 530 236 L 530 261" marker-end="url(#arr-core)" />
+  <path class="edge-core" d="M 530 328 L 530 355" marker-end="url(#arr-core)" />
+  <path class="edge-core" d="M 530 430 L 530 455" marker-end="url(#arr-core)" />
+  <path class="edge-core" d="M 530 524 L 530 561" marker-end="url(#arr-core)" />
+  <text class="edge-label" x="615" y="547">程序点状态、诊断与剪枝边</text>
+
+  <!-- SmtContext -> StateQueries -> Results -->
+  <path class="edge-query" d="M 740 296 L 787 296" marker-end="url(#arr-query)" />
+  <text class="edge-label" x="764" y="287">创建</text>
+  <path class="edge-query" d="M 912 342 L 912 561" marker-end="url(#arr-query)" />
+  <text class="edge-label" x="952" y="454">查询支持</text>
+
+  <!-- Helpers -> Core -->
+  <path class="edge-dash" d="M 272 332 L 296 332 L 296 296 L 317 296" marker-end="url(#arr-dash)" />
+  <path class="edge-dash" d="M 272 370 L 296 370 L 296 394 L 317 394" marker-end="url(#arr-dash)" />
+  <text class="edge-label" x="296" y="282">树操作</text>
+
+  <path class="edge-dash" d="M 272 491 L 317 491" marker-end="url(#arr-dash)" />
+  <text class="edge-label" x="295" y="481">候选</text>
+</svg>
