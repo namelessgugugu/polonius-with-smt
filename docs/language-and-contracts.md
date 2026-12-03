@@ -14,7 +14,7 @@
    - **拥有上下文**（`let` / 赋值右侧、函数实参、`return`）：消费绑定。
    - **观察上下文**（`if`/`while` 条件、数组下标 `a[term]`、`len(a)`）：只读观察整数或长度，不移动绑定，可重复读取同一位置。
 3. **数据类型与引用限制**：
-   - 数据类型包括 `int`、定长数组 `int[N]` / `array<T, N>`、以及可嵌套的二元组 `pair<A, B>`。
+   - 数据类型包括整数 `int`、二元组 `pair<A, B>` 和定长数组 `array<T, N>`。数组长度是非负整数，元素类型可以递归包含二元组或数组。前向 $\Gamma$ 检查器与具体解释器支持这些组合，Naive 基线的数组元素类型限于 `int`。
    - 普通数据内部不能存放引用；引用只能作为顶层绑定或函数参数/返回值出现（`&'a mut T`）。
    - 数组下标越界会终止当次执行（静态检查中表现为在后续路径条件 `phi` 中约束下标界内）。
 4. **控制流与作用域**：
@@ -25,10 +25,13 @@
 
 ## 2. 表面语法与 Python AST 对照
 
+所有数组都用 `Array(element, length)` 构造。类型匹配会逐层比较元素类型和长度。下表用 `I = IntType()` 表示整数类型。
+
 | 概念 | 表面语法（`pretty.py` / `language.bnf`） | Python AST（`frontend.lab_ast`） |
 |---|---|---|
-| 基本类型 | `int`, `int[4]`, `array<pair<int, int>, 4>`, `pair<int, int>` | `IntType()`, `IntArray(4)`, `Array(Pair(...), 4)`, `Pair(...)` |
-| 所有权 / 引用 | `own int`, `&'a mut int[4]` | `Own(IntType())`, `MutRef("a", IntArray(4))` |
+| 整数与二元组 | `int`, `pair<int, int>` | `I`, `Pair(I, I)` |
+| 数组 | `int[4]`, `array<pair<int, int>, 4>`, `array<int[4], 2>` | `Array(I, 4)`, `Array(Pair(I, I), 4)`, `Array(Array(I, 4), 2)` |
+| 所有权 / 引用 | `own int`, `&'a mut int[4]` | `Own(I)`, `MutRef("a", Array(I, 4))` |
 | 位置投影 | `x`, `*r`, `(*r).0`, `a[i]` | `Var("x")`, `Deref(r)`, `Field(Deref(r), 0)`, `Index(a, i)` |
 | 借用与再借用 | `&mut a[i]`, `reborrow(*p, Pair(Ready(), Empty))` | `Borrow(Index(a, i))`, `Reborrow(Deref(p), PairNode(Ready(), Empty()))` |
 | 语句 | `let mut a = input;`, `a[i] = 40;`, `f(x, y);` | `Let("a", Var("input"), mutable=True)`, `Assign(Index(a, i), 40)`, `Call("f", (x, y))` |
@@ -55,7 +58,7 @@ print(format_program(take_at()))
 | `Empty()` | `Empty` | 零权限需求：可由任意子树满足，接收方得到 `Empty` 槽 |
 | `Ready(name=None)` | `Ready()` / `Ready(x)` | 要求整数叶子就绪；提供 `name` 时捕获该整数快照供纯条件引用 |
 | `PairNode(P, Q)` | `Pair(P, Q)` | 递归描述 `pair` 的左、右子需求；右侧可引用左侧捕获的快照 |
-| `At(k, P, header=False)` | `At(k, P[, header])` | 要求界内单个元素 `k` 满足 `P`（可选要求数组头），快照直接按标量绑定 |
+| `At(k, P, header=False)` | `At(k, P[, header])` | 要求界内元素 `k` 满足 `P`，可额外要求数组头。单独使用 `At(k, Ready(x))` 得到标量 `x`，嵌在 `Arr` 内时按外层下标绑定 `x` |
 | `Arr(h, P, header=False, length=None)` | `Arr(h ↦ P[, header][, length = n])` | 对每个界内下标 `h` 递归描述需求 `P`；内部 `Ready("xs")` 绑定为可下标索引的数组快照 `xs[h]` |
 | `When(test, yes, no=Empty())` | `if test then yes else no` | 根据纯比较 `test` 条件选择需求，常与 `Arr` 配合描述前缀/后缀/区间权限 |
 
@@ -64,16 +67,31 @@ print(format_program(take_at()))
 ### 示例：用 `Arr` + `When` 描述数组前缀权限
 
 ```python
-from frontend.lab_ast import Arr, Compare, IntArray, Own, Ready, Var, When
+from frontend.lab_ast import Arr, Array, Compare, IntType, Own, Ready, Var, When
 
 # 仅要求数组前两个元素 a[0], a[1] 就绪，并将其快照绑定为 xs，同时绑定数组长度为 n
 prefix = Own(
-    IntArray(4),
+    Array(IntType(), 4),
     need=Arr("h", When(Compare("<", Var("h"), 2), Ready("xs")), length="n"),
 )
 ```
 
 在契约谓词中，`xs[0]` 与 `xs[1]` 已定义，可以自由参与比较；若直接引用未获准的 `xs[2]`，静态检查会因快照未定义而拒绝。嵌套数组的快照按层依次索引（例如 `grid[i][j]`）。
+
+### 进阶：同一视图内的跨下标快照依赖
+
+在 `Arr` 内部，右侧子需求不仅可以读取当前下标 `h` 捕获的值，也可以跨下标读取左侧在其他元素上已捕获的快照。例如，对长度为 2 的二元组数组 `array<pair<int, int>, 2>`：
+
+```text
+Arr(h ↦ Pair(
+    Ready(xs),
+    if xs[1] == 0 then Ready() else Empty
+))
+```
+
+- 视图会先沿所有界内下标收集每个元素的左字段（`.0`）形成数组快照 `xs`；
+- 随后右侧检查 `xs[1] == 0`：若成立，则交付两个元素的右字段（`.1`），否则右字段为 `Empty`；
+- 如果左侧改为仅在 `h == 0` 时捕获 `xs[0]`，那么右侧引用 `xs[1]` 就会触发“未定义快照”错误。
 
 ---
 
@@ -89,7 +107,7 @@ prefix = Own(
 
 ```python
 from frontend.lab_ast import (
-    At, Compare, Extern, IntArray, IntType, Own, Param, Ready, Signature, Var,
+    Array, At, Compare, Extern, IntType, Own, Param, Ready, Signature, Var,
 )
 
 k, x, y = map(Var, ("k", "x", "y"))
@@ -99,7 +117,7 @@ take_at_extern = Extern(
         lifetimes=(),
         params=(
             Param("i", Own(IntType(), need=Ready("k"))),
-            Param("a", Own(IntArray(4), need=At(k, Ready("x")))),
+            Param("a", Own(Array(IntType(), 4), need=At(k, Ready("x")))),
         ),
         result=Own(IntType(), need=Ready("y")),
         requires=(Compare("<=", 0, k), Compare("<", k, 4)),

@@ -8,28 +8,13 @@ from frontend.control_flow import ProgramError
 
 
 @cache
-def canonical(data):
-    if isinstance(data, a.Pair):
-        return a.Pair(canonical(data.first), canonical(data.second))
-    if isinstance(data, (a.Array, a.IntArray)):
-        return a.Array(canonical(data.element), data.length)
-    if not isinstance(data, a.IntType):
-        raise ProgramError(f"not a data type: {data!r}")
-    return data
-
-
-def same_data(left, right):
-    return canonical(left) == canonical(right)
-
-
-@cache
 def subobjects(source, target):
     """Static paths to compatible subobjects. None stands for a symbolic in-bounds index."""
-    if same_data(source, target):
+    if source == target:
         return ((),)
     if isinstance(source, a.Pair):
         return tuple((i, *path) for i, t in enumerate((source.first, source.second)) for path in subobjects(t, target))
-    if isinstance(source, (a.Array, a.IntArray)) and source.length:
+    if isinstance(source, a.Array) and source.length:
         return tuple((None, *path) for path in subobjects(source.element, target))
     return ()
 
@@ -96,7 +81,7 @@ def possible_sources(source, result):
                 view = a.Full()
                 break
             view = child(view, step)
-        if supplies(view, demand(result), canonical(result.data)):
+        if supplies(view, demand(result), result.data):
             valid.append(path)
     return tuple(valid)
 
@@ -175,8 +160,19 @@ def check_condition(expr, scope):
     check_expr(expr.right, scope)
 
 
+@cache
+def _validate_data(data):
+    if isinstance(data, a.Array):
+        _validate_data(data.element)
+    elif isinstance(data, a.Pair):
+        _validate_data(data.first)
+        _validate_data(data.second)
+    elif not isinstance(data, a.IntType):
+        raise ProgramError(f"not a data type: {data!r}")
+
+
 def validate_node(node, data, scope, captures, depth=0):
-    data = canonical(data)
+    _validate_data(data)
 
     def bind(name):
         if name is not None:

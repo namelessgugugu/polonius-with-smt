@@ -3,7 +3,7 @@ import unittest
 from baseline import lower as lower_naive
 from frontend import lab_ast as a
 from frontend.control_flow import ProgramError
-from state_analysis import analyze
+from state_analysis import Engine
 from state_analysis.loop_hints import value_hints
 from state_analysis.refined_ir import lower
 
@@ -28,10 +28,11 @@ class LoopHintsTests(unittest.TestCase):
         loop = a.While(a.Compare("<", i, n), (a.Assign(i, a.Add(i, 1)),))
         def counts(values):
             tail = tuple(a.Let(f"unused{j}", v) for j, v in enumerate(values))
-            result = analyze(a.Program((), sig, (a.Let("i", 0, True), loop, *tail)))
+            engine = Engine(a.Program((), sig, (a.Let("i", 0, True), loop, *tail)), 1500)
+            result = engine.run()
             self.assertTrue(result.accepted, result.diagnostics)
             head = result.point_at("body[1]", "condition")
-            return len(result.logic.candidates[head][1]), len(result.logic.loops[head])
+            return len(engine.candidates[head][1]), len(engine.loops[head])
         self.assertEqual(counts((0,) * 8), counts(range(101, 109)))
 
     def test_reaching_moves_exit_guards_and_shadowing(self):

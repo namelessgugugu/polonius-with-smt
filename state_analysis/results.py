@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import overload
 
 import z3 as z
 
@@ -12,10 +12,9 @@ from frontend.control_flow import CheckResult, Diagnostic
 from . import logical_tree as lt
 from .logical_tree import INT, S, both, carries, empty, ite, lent_by, sort
 from .refined_ir import RefinedCFG
-from .smt_context import Gamma
+from .smt_context import Gamma, StateQueries
 
-if TYPE_CHECKING:
-    from .solver import Engine
+_MISSING_INDEX = object()
 
 
 @dataclass
@@ -28,7 +27,7 @@ class SlotView:
     - ``status``: ``"empty"``, ``"ready"``, ``"partial"``, or ``"dagger"`` (meaning SMT ``Lent``, written ``†int``).
     """
 
-    engine: Engine
+    engine: StateQueries
     gamma: Gamma
     key: str
     data: a.DataType
@@ -43,8 +42,18 @@ class SlotView:
             view = SlotView(self.engine, self.gamma, self.key, typ, child)
         return view
 
-    def index_at(self, index: int) -> SlotView:
+    @overload
+    def index_at(self, i: int) -> SlotView: ...
+
+    @overload
+    def index_at(self, *, index: int) -> SlotView: ...
+
+    def index_at(self, i=_MISSING_INDEX, *, index=_MISSING_INDEX) -> SlotView:
         """Project into a concrete in-bounds array element."""
+        if (i is _MISSING_INDEX) == (index is _MISSING_INDEX):
+            raise TypeError("index_at() expects exactly one array index")
+        if index is _MISSING_INDEX:
+            index = i
         if not isinstance(self.data, a.Array) or type(index) is not int or not 0 <= index < self.data.length:
             raise IndexError(index)
         s, typ = sort(self.data), self.data.element
@@ -142,7 +151,7 @@ class StateAnalysis(CheckResult):
     nodes: dict[str, Gamma]
     diagnostics: tuple[Diagnostic, ...]
     excluded: dict[tuple[str, str], str]
-    logic: Engine
+    logic: StateQueries
 
     def slot_at(self, point: str, name: str) -> SlotView:
         """Inspect binding ``name`` at CFG ``point``."""

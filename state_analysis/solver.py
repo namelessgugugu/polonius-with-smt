@@ -218,4 +218,4 @@ class Engine(Transfer):
                     queued.add(dst)
 
         diagnostics = tuple(sorted(self.errors.values(), key=lambda d: (int(d.point[1:]), d.detail)))
-        return StateAnalysis(self.ir, self.nodes, diagnostics, excluded, self)
+        return StateAnalysis(self.ir, self.nodes.copy(), diagnostics, excluded, self.queries)

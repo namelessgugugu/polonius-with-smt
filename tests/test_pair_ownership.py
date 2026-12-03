@@ -5,7 +5,7 @@ from itertools import combinations, product
 from baseline import ProgramError, analyze as naive
 from baseline_demo import pair_split, partial_reborrow, return_left
 from frontend.lab_ast import (
-    Assign, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full, If, Index, IntArray,
+    Array, Assign, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full, If, Index,
     IntType, Let, MutRef, Own, Pair, PairNode, Param, Program, Ready, Reborrow, Signature, Var, While,
 )
 from state_analysis import Root, analyze
@@ -40,7 +40,7 @@ class PairOwnershipTests(unittest.TestCase):
         return result
 
     def test_legacy_field_paths_translate_to_recursive_demands(self):
-        shape = Pair(PAIR, IntArray(4))
+        shape = Pair(PAIR, Array(INT, 4))
         self.assertEqual(Own(shape, {(0,)}).mask, {(0, 0), (0, 1)})
         self.assertEqual(MutRef("a", shape, {(0,), (0, 0), (1,)}), MutRef("a", shape))
         for paths in (set(), {()}, {(1, 0)}, {(2,)}, {(True,)}, {(0, 1, 0)}):
@@ -77,7 +77,7 @@ class PairOwnershipTests(unittest.TestCase):
         self.check(program(init, Let("q", Borrow(right)), externs=(make,)), False)
 
     def test_whole_block_refill_for_pairs_and_array_children(self):
-        for missing in (PAIR, IntArray(2)):
+        for missing in (PAIR, Array(INT, 2)):
             shape = Pair(missing, INT)
             params = (Param("input", Own(shape, need=PairNode(Empty(), Ready()))), Param("new", Own(missing)))
             target = Field(left, 0) if missing == PAIR else Index(left, 0)

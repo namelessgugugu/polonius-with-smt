@@ -142,17 +142,32 @@ phi'      = ite(choice, phi_1,      phi_2)
 
 ## 5. 结果查询接口与诊断归因
 
-分析返回的 `StateAnalysis`（[results.py](../state_analysis/results.py)）提供只读查询：
+调用 `state_analysis.analyze(program)` 后，可在返回的 `StateAnalysis`（[results.py](../state_analysis/results.py)）上按源码位置只读查询求解完成的 $\Gamma$（底层经由 `StateQueries` 复用主求解器与证明缓存）：
 
 - `result.accepted`：程序是否通过检查（等价于 `not result.diagnostics`）；
 - `result.point_at(site, phase)`：按源码坐标定位 CFG 程序点 ID（如 `("body[3]", "write")`）；
-- `result.slot_at(point, name)`：返回 `SlotView`，可继续链式调用 `.field_at((0, 1))`、`.index_at(2)`、`.header` 查看子树；
-  - `.status` 返回 `"empty"`、`"partial"`、`"ready"` 或 `"dagger"`（对应 SMT 的 `Lent` 状态，格式化为 `†int`）；
-  - `.blocked_by` 返回所有可能出现在 $J$ 中的直接借用者；
-  - `.loans` 返回所有可能出现在 $W$ 中的依赖 loan；
-  - `.roots` 返回底层存储来源（局部绑定或输入生命周期）；
+- `result.slot_at(point, name)`：返回 `SlotView`，可链式调用 `.field_at((0, 1))`（嵌套字段）、`.index_at(2)`（界内下标）与 `.header`（数组头）查看任意子树（例如 `.index_at(2).field_at((0,))`）：
+  - `.status`：返回 `"empty"`、`"partial"`、`"ready"` 或 `"dagger"`（对应 SMT 的 `Lent` 状态，格式化为 `†int`）；
+  - `.blocked_by`：返回所有可能出现在 $J$ 中的直接借用者；
+  - `.loans`：返回所有可能出现在 $W$ 中的依赖 loan；
+  - `.roots`：由可能出现在 $W$ 中的 loan 追溯底层存储来源（局部绑定或输入生命周期）；
+- `result.loans_at(point, name)`：等价于 `result.slot_at(point, name).loans` 的便捷查询；
 - `result.proves_at(point, compare_expr)`：查询该程序点的 $\Gamma$ 能否证明某条纯比较谓词；
 - `result.diagnostics`：按程序点排序的诊断列表，区分 `move`、`borrow`、`lifetime`、`contract`、`invariant` 五类错误。
+
+### 调试循环头候选谓词
+
+由于 `StateAnalysis` 不再持有 `Engine` 实例，调试时若需观察某个循环头生成了多少候选谓词、不动点后保留了多少，可以直接实例化 `Engine` 并运行：
+
+```python
+from demo import loop
+from state_analysis import Engine
+
+engine = Engine(loop(safe=True), 1500)
+result = engine.run()
+head = result.point_at("body[4]", "condition")
+print(len(engine.candidates[head][1]), len(engine.loops[head]))
+```
 
 ---
 

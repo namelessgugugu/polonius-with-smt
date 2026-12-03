@@ -111,14 +111,14 @@ def array_cases():
     access = (a.Let("r", a.Borrow(a.Index(arr, i))), a.Let("s", a.Borrow(a.Index(arr, j))),
               a.Assign(a.Deref(r), 7), a.Assign(a.Deref(s), 8))
     for length in (0, 1, 3):
-        sig = signature((("arg", a.Own(a.IntArray(length))), ("i", own), ("j", own)))
+        sig = signature((("arg", a.Own(a.Array(integer, length))), ("i", own), ("j", own)))
         data = tuple(range(length))
         inputs = tuple((data, u, v) for u, v in product(range(-1, length + 1), repeat=2))
         for label, guard in (("all", None), ("equal", "=="), ("distinct", "!=")):
             body = (init, *access) if guard is None else (init, a.If(a.Compare(guard, i, j), access))
             yield Case(f"array-indices-{length}-{label}", a.Program((), sig, body), inputs, "array")
 
-    data = a.IntArray(2)
+    data = a.Array(integer, 2)
     sig = signature((("arg", a.Own(data)), ("i", own)))
     pos = a.Var("pos")
     steps = (a.Let("pos", i, True), a.Let("r", a.Borrow(a.Index(arr, pos))), a.Assign(pos, 1),
@@ -165,7 +165,7 @@ def array_cases():
         tree = a.Program((), sig, (init, *fill, a.Assign(a.Field(target, 0), 8)))
         yield Case(f"array-refill-{label}", tree, ((((1, 2), (3, 4)), (8, 9)),), "array", compare_naive=False)
 
-    zero = a.IntArray(0)
+    zero = a.Array(integer, 0)
     ref = a.MutRef("a", zero)
     sig = signature((("arg", a.Own(zero)), ("p", ref)), ref, lifetimes=("a",))
     for label, source in (("input", a.Deref(a.Var("p"))), ("local", arr)):
@@ -174,7 +174,8 @@ def array_cases():
 
 
 def contract_cases():
-    integer, array = a.IntType(), a.IntArray(3)
+    integer = a.IntType()
+    array = a.Array(integer, 3)
     own, ref = a.Own(integer), a.MutRef("a", integer)
     x, y, i, j, k, h, p, q = map(a.Var, ("x", "y", "i", "j", "k", "h", "p", "q"))
     arr, arg, out = map(a.Var, ("arr", "arg", "out"))
@@ -207,7 +208,7 @@ def contract_cases():
         yield sample(label, edit, main, (a.Let("out", a.Call("edit", (arg,))),), out,
                      (((2, 5, 8),), ((9, -1, 0),)), impl)
 
-    matrix = a.Array(a.IntArray(2), 2)
+    matrix = a.Array(a.Array(integer, 2), 2)
     row, col = a.Var("row"), a.Var("col")
     def diagonal(name):
         return a.Own(matrix, need=a.Arr("row", a.Arr("col", a.When(a.Compare("==", row, col), a.Ready(name)))))
@@ -251,7 +252,7 @@ def contract_cases():
     yield sample("return-lifetime", left, main, (*start, a.Assign(a.Index(arr, 1), 4), a.Assign(a.Deref(out), 5)),
                  None, (((3, 3, 3),),), (("first", Body(returns=p)),), naive=True)
 
-    data = a.Pair(integer, a.IntArray(2))
+    data = a.Pair(integer, a.Array(integer, 2))
     need = a.PairNode(a.Ready("k"), a.At(k, a.Ready()))
     choose_index = a.Extern("set_index", signature((("p", a.MutRef("a", data)),),
                             a.MutRef("a", data, need=need), lifetimes=("a",),
@@ -271,7 +272,7 @@ def contract_cases():
                      None, ((),), (("noop", Body()),), naive=True)
 
     # Each iteration delivers just arr[i]. The extern advances the cursor and consumes that reference.
-    two = a.IntArray(2)
+    two = a.Array(integer, 2)
     n, initial, end, cur, stop = map(a.Var, ("n", "initial", "end", "cur", "stop"))
     step = a.Extern("step", signature(
         (("i", a.Own(integer, need=a.Ready("k"))), ("p", a.MutRef("a", two, need=a.At(k, a.Ready())))),

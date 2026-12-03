@@ -50,7 +50,7 @@ def domain(k, n):
 def _layout(data):
     if isinstance(data, a.Pair):
         return ("pair", _layout(data.first), _layout(data.second))
-    if isinstance(data, (a.Array, a.IntArray)):
+    if isinstance(data, a.Array):
         return ("array", _layout(data.element))
     return ("int",)
 

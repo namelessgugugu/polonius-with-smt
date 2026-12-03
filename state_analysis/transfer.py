@@ -10,7 +10,7 @@ from frontend import lab_ast as a
 
 from . import logical_tree as lt
 from . import refined_ir as ir
-from .contracts import canonical, demand, possible_sources
+from .contracts import demand, possible_sources
 from .logical_tree import (
     INT, NO_LOANS, S, Capture, both, carries, either, empty, ite, lent_by, simp, sort, watches,
 )
@@ -254,7 +254,7 @@ class Transfer(SmtContext):
         """Nondeterministically select one compatible delivered input subobject as extern return reference."""
         result = sig.result
         assert isinstance(result, a.MutRef)
-        data = canonical(result.data)
+        data = result.data
         result_term = empty(data)
         alternatives: list[tuple[z.ExprRef, z.BoolRef]] = []
         possible: list[z.BoolRef] = []
@@ -263,7 +263,7 @@ class Transfer(SmtContext):
             if not isinstance(mode, a.MutRef) or mode.lifetime != result.lifetime:
                 continue
             for steps in possible_sources(mode, result):
-                typ, term, ok = canonical(mode.data), actual, z.BoolVal(True)
+                typ, term, ok = mode.data, actual, z.BoolVal(True)
                 binders: list[z.ArithRef] = []
                 for step in steps:
                     s = sort(typ)
@@ -325,7 +325,7 @@ class Transfer(SmtContext):
         if op.value is not None:
             mode = op.sig.result
             assert mode is not None
-            data = canonical(mode.data)
+            data = mode.data
             raw = (self.get(gamma, op.value.name) if isinstance(op.value, a.Var)
                    else S.ready(self.scalar(gamma, op.value), NO_LOANS))
             term, caps = self.grant(gamma, data, raw, demand(mode), names, "return value cannot supply its demand")

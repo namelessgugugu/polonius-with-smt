@@ -5,10 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 from . import lab_ast as ast
-
-
-class ProgramError(ValueError):
-    """The source program is ill-formed or outside the selected checker's language."""
+from .lab_ast import ProgramError
 
 
 @dataclass(frozen=True)

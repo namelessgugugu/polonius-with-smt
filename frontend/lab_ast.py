@@ -26,22 +26,13 @@ from functools import cache
 from typing import Literal
 
 
+class ProgramError(ValueError):
+    """The source program is ill-formed or outside the selected checker's language."""
+
+
 @dataclass(frozen=True)
 class IntType:
     """数学整数。"""
-
-
-@dataclass(frozen=True)
-class IntArray:
-    length: int
-
-    def __post_init__(self) -> None:
-        if type(self.length) is not int or self.length < 0:
-            raise ValueError("An array length must be a nonnegative integer")
-
-    @property
-    def element(self) -> IntType:
-        return IntType()
 
 
 @dataclass(frozen=True)
@@ -60,7 +51,7 @@ class Pair:
     second: DataType
 
 
-type DataType = IntType | IntArray | Array | Pair
+type DataType = IntType | Array | Pair
 type FieldPath = tuple[int, ...]
 type FieldMask = frozenset[FieldPath]
 

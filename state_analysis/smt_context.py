@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import cache
+from types import MappingProxyType
 
 import z3 as z
 
@@ -12,7 +13,6 @@ from frontend.control_flow import Diagnostic, Environment
 
 from . import logical_tree as lt
 from . import refined_ir as ir
-from .contracts import canonical
 from .logical_tree import INT, NO_LOANS, S, Capture, both, ite, simp, sort
 
 
@@ -40,26 +40,137 @@ class LoanInfo:
     source: Root | None
 
 
+class _ProofCache:
+    def __init__(self):
+        self.answers: dict[z.BoolRef, bool] = {}
+        self.unknown: set[tuple[z.BoolRef, bool]] = set()
+
+    def proves(self, solver: z.Solver, phi: z.BoolRef, assertion: z.BoolRef, *, candidate: bool = False) -> bool:
+        bad = both(phi, z.Not(assertion))
+        if z.is_false(bad) or z.is_true(bad):
+            return z.is_false(bad)
+        if bad not in self.answers:
+            if (bad, candidate) in self.unknown:
+                return False
+            solver.push()
+            try:
+                solver.add(bad)
+                answer = solver.check()
+                if answer == z.unknown:
+                    # A cheap optional template query must not decide a later proof obligation.
+                    self.unknown.add((bad, candidate))
+                    return False
+                self.answers[bad] = answer == z.unsat
+            finally:
+                solver.pop()
+        return self.answers[bad]
+
+
+class StateQueries:
+    """Read-only observations of solved states using the main proof budget."""
+
+    def __init__(self, program: a.Program, graph: ir.RefinedCFG, loans: dict[int, LoanInfo],
+                 solver: z.Solver, proofs: _ProofCache):
+        self.program = program
+        self.ir = graph
+        self.loans = MappingProxyType(loans)
+        self.loan_ids = MappingProxyType({info.name: k for k, info in loans.items()})
+        self.issued = tuple(self.loan_ids[name] for name in graph.loans)
+        self._solver = solver
+        self._proofs = proofs
+
+    def data(self, key: str) -> a.DataType:
+        return self.ir.modes[key].data
+
+    def get(self, gamma: Gamma, key: str) -> z.ExprRef:
+        return gamma.slots[key] if key in gamma.slots else lt.empty(self.data(key))
+
+    def proves(self, phi: z.BoolRef, assertion: z.BoolRef) -> bool:
+        """Return True when Z3 proves the assertion under the given path constraint."""
+        return self._proofs.proves(self._solver, phi, assertion)
+
+    def no_blame(self, data: a.DataType, term: z.ExprRef, loan_id: int) -> z.BoolRef:
+        """Assert that no empty node in ``term`` carries diagnostic blame for ``loan_id``."""
+        s = sort(data)
+        if isinstance(data, a.IntType):
+            return z.Not(both(s.is_empty(term), s.cause(term) == loan_id))
+        if isinstance(data, a.Pair):
+            inner = both(*(self.no_blame(child_type, child_term, loan_id)
+                           for child_type, child_term in lt.children(data, term)))
+        else:
+            h = lt.index()
+            inner = both(
+                self.no_blame(INT, s.header(term), loan_id),
+                lt.forall(
+                    h,
+                    z.Implies(
+                        lt.domain(h, s.length(term)),
+                        self.no_blame(data.element, z.Select(s.elems(term), h), loan_id),
+                    ),
+                ),
+            )
+        return ite(s.is_empty(term), s.cause(term) != loan_id, inner)
+
+    def inspect(self, gamma: Gamma, expr: a.Term | a.Compare, bindings: Environment):
+        """Pure observation for predicates and queries; selector results require constructor guards."""
+        if type(expr) is int:
+            return INT, S.ready(expr, NO_LOANS), z.BoolVal(True)
+        if isinstance(expr, a.Var):
+            key = bindings[expr.name].key
+            return self.data(key), self.get(gamma, key), z.BoolVal(True)
+        if isinstance(expr, a.Deref):
+            return self.inspect(gamma, expr.place, bindings)
+        if isinstance(expr, (a.Field, a.Index, a.Len)):
+            data, term, ok = self.inspect(gamma, expr.place, bindings)
+            s = sort(data)
+            ok = both(ok, z.Not(s.is_empty(term)))
+            if isinstance(expr, a.Len):
+                base = expr.place
+                while not isinstance(base, a.Var):
+                    base = base.place
+                if isinstance(bindings[base.name].mode, a.MutRef):
+                    ok = both(ok, z.Not(S.is_empty(s.header(term))))
+                return INT, S.ready(s.length(term), NO_LOANS), ok
+            if isinstance(expr, a.Field):
+                child_type, child_term = lt.children(data, term)[expr.index]
+                return child_type, child_term, ok
+            _, idx_term, valid = self.inspect(gamma, expr.index, bindings)
+            idx_val = S.value(idx_term)
+            return (
+                data.element,
+                z.Select(s.elems(term), idx_val),
+                both(ok, valid, S.is_ready(idx_term), lt.domain(idx_val, s.length(term))),
+            )
+        _, left, left_ok = self.inspect(gamma, expr.left, bindings)
+        _, right, right_ok = self.inspect(gamma, expr.right, bindings)
+        names = {
+            "l": Capture(S.value(left), both(left_ok, S.is_ready(left))),
+            "r": Capture(S.value(right), both(right_ok, S.is_ready(right))),
+        }
+        op = (a.Compare(expr.op, a.Var("l"), a.Var("r")) if isinstance(expr, a.Compare)
+              else type(expr)(a.Var("l"), a.Var("r")))
+        val = lt.pure(op, names)
+        if isinstance(expr, a.Compare):
+            return val.value, val.defined
+        return INT, S.ready(val.value, NO_LOANS), val.defined
+
+
 class SmtContext:
-    """Shared IR, loan ID table, Z3 solvers, diagnostic recorder, and pure expression evaluator."""
+    """Mutable analysis context for checking and recording transfer obligations."""
 
     def __init__(self, tree: a.Program, timeout: int):
         self.ir = ir.lower(tree)
         self.program = tree
-
-        # Main solver checks safety/contract proof obligations; inference_solver uses a
-        # tighter budget for optional loop-predicate filtering and loan cleanup queries.
         self.solver = z.Solver()
         self.solver.set(timeout=timeout)
         self.inference_solver = z.Solver()
         self.inference_solver.set(timeout=min(timeout, 100) if timeout > 0 else 100)
+        self._proofs = _ProofCache()
+        self.cache = self._proofs.answers
+        self.unknown = self._proofs.unknown
 
-        self.cache: dict[z.BoolRef, bool] = {}
-        # Immutable slot terms recur across CFG edges; reuse their quantified membership queries.
+        loans: dict[int, LoanInfo] = {}
         self.contains_loan = cache(lt.contains_loan)
-        self.unknown: set[tuple[z.BoolRef, bool]] = set()
-
-        self.loans: dict[int, LoanInfo] = {}
         self.seeds: dict[str, z.ExprRef] = {}
         self.entry_names: dict[str, Capture] = {}
         self.entry_phi: z.BoolRef = z.BoolVal(True)
@@ -70,27 +181,37 @@ class SmtContext:
         # Assign numeric IDs to persistent input loans (I_<param>) and local borrow sites (L0, L1, ...).
         for binding in self.ir.points["P0"].bindings.values():
             if isinstance(binding.mode, a.MutRef):
-                self.loans[len(self.loans) + 1] = LoanInfo(
+                loans[len(loans) + 1] = LoanInfo(
                     f"I_{binding.name}",
                     Root("input", binding.mode.lifetime),
                 )
         for name, loan in self.ir.loans.items():
             root = loan.path.root
             source = Root("local", root) if isinstance(self.ir.modes[root], a.Own) else None
-            loan_id = len(self.loans) + 1
-            self.loans[loan_id] = LoanInfo(name, source)
+            loan_id = len(loans) + 1
+            loans[loan_id] = LoanInfo(name, source)
             self.direct_loans[root].append(loan_id)
 
-        self.loan_ids: dict[str, int] = {info.name: k for k, info in self.loans.items()}
-        self.issued: tuple[int, ...] = tuple(self.loan_ids[name] for name in self.ir.loans)
+        self.queries = StateQueries(tree, self.ir, loans, self.solver, self._proofs)
+        self.loans = self.queries.loans
+        self.loan_ids = self.queries.loan_ids
+        self.issued = self.queries.issued
 
     def data(self, key: str) -> a.DataType:
-        """Return the canonical DataType of a binding or temporary slot key."""
-        return canonical(self.ir.modes[key].data)
+        return self.queries.data(key)
 
     def get(self, gamma: Gamma, key: str) -> z.ExprRef:
-        """Read a slot term from Γ, defaulting absent bindings to an Empty slot."""
-        return gamma.slots[key] if key in gamma.slots else lt.empty(self.data(key))
+        return self.queries.get(gamma, key)
+
+    def proves(self, phi: z.BoolRef, assertion: z.BoolRef, *, candidate: bool = False) -> bool:
+        solver = self.inference_solver if candidate else self.solver
+        return self._proofs.proves(solver, phi, assertion, candidate=candidate)
+
+    def no_blame(self, data: a.DataType, term: z.ExprRef, loan_id: int) -> z.BoolRef:
+        return self.queries.no_blame(data, term, loan_id)
+
+    def inspect(self, gamma: Gamma, expr: a.Term | a.Compare, bindings: Environment):
+        return self.queries.inspect(gamma, expr, bindings)
 
     def place_name(self, expr: a.Place) -> str:
         """Render a lowered place expression back to user-facing binding names for diagnostics."""
@@ -103,28 +224,6 @@ class SmtContext:
             return f"{self.place_name(expr.place)}.{expr.index}"
         idx = expr.index if type(expr.index) is int else "…"
         return f"{self.place_name(expr.place)}[{idx}]"
-
-    def proves(self, phi: z.BoolRef, assertion: z.BoolRef, *, candidate: bool = False) -> bool:
-        """Return True iff Z3 proves ``phi => assertion`` (i.e. ``phi ∧ ¬assertion`` is UNSAT)."""
-        bad = both(phi, z.Not(assertion))
-        if z.is_false(bad) or z.is_true(bad):
-            return z.is_false(bad)
-        if bad not in self.cache:
-            if (bad, candidate) in self.unknown:
-                return False
-            solver = self.inference_solver if candidate else self.solver
-            solver.push()
-            try:
-                solver.add(bad)
-                answer = solver.check()
-                if answer == z.unknown:
-                    # A cheap optional template query must not decide a later proof obligation.
-                    self.unknown.add((bad, candidate))
-                    return False
-                self.cache[bad] = answer == z.unsat
-            finally:
-                solver.pop()
-        return self.cache[bad]
 
     def require(
         self,
@@ -150,28 +249,6 @@ class SmtContext:
         # Continue checking the executions on which this operation succeeded.
         gamma.phi = both(gamma.phi, assertion)
         return False
-
-    def no_blame(self, data: a.DataType, term: z.ExprRef, loan_id: int) -> z.BoolRef:
-        """Assert that no empty node in ``term`` carries diagnostic blame for ``loan_id``."""
-        s = sort(data)
-        if isinstance(data, a.IntType):
-            return z.Not(both(s.is_empty(term), s.cause(term) == loan_id))
-        if isinstance(data, a.Pair):
-            inner = both(*(self.no_blame(child_type, child_term, loan_id)
-                           for child_type, child_term in lt.children(data, term)))
-        else:
-            h = lt.index()
-            inner = both(
-                self.no_blame(INT, s.header(term), loan_id),
-                lt.forall(
-                    h,
-                    z.Implies(
-                        lt.domain(h, s.length(term)),
-                        self.no_blame(data.element, z.Select(s.elems(term), h), loan_id),
-                    ),
-                ),
-            )
-        return ite(s.is_empty(term), s.cause(term) != loan_id, inner)
 
     def grant(
         self,
@@ -235,46 +312,3 @@ class SmtContext:
             return simp(S.value(term))
         left, right = self.scalar(gamma, expr.left), self.scalar(gamma, expr.right)
         return simp(left + right if isinstance(expr, a.Add) else left - right)
-
-    def inspect(self, gamma: Gamma, expr: a.Term | a.Compare, bindings: Environment):
-        """Pure observation for predicates and queries; selector results require constructor guards."""
-        if type(expr) is int:
-            return INT, S.ready(expr, NO_LOANS), z.BoolVal(True)
-        if isinstance(expr, a.Var):
-            key = bindings[expr.name].key
-            return self.data(key), self.get(gamma, key), z.BoolVal(True)
-        if isinstance(expr, a.Deref):
-            return self.inspect(gamma, expr.place, bindings)
-        if isinstance(expr, (a.Field, a.Index, a.Len)):
-            data, term, ok = self.inspect(gamma, expr.place, bindings)
-            s = sort(data)
-            ok = both(ok, z.Not(s.is_empty(term)))
-            if isinstance(expr, a.Len):
-                base = expr.place
-                while not isinstance(base, a.Var):
-                    base = base.place
-                if isinstance(bindings[base.name].mode, a.MutRef):
-                    ok = both(ok, z.Not(S.is_empty(s.header(term))))
-                return INT, S.ready(s.length(term), NO_LOANS), ok
-            if isinstance(expr, a.Field):
-                child_type, child_term = lt.children(data, term)[expr.index]
-                return child_type, child_term, ok
-            _, idx_term, valid = self.inspect(gamma, expr.index, bindings)
-            idx_val = S.value(idx_term)
-            return (
-                data.element,
-                z.Select(s.elems(term), idx_val),
-                both(ok, valid, S.is_ready(idx_term), lt.domain(idx_val, s.length(term))),
-            )
-        _, left, left_ok = self.inspect(gamma, expr.left, bindings)
-        _, right, right_ok = self.inspect(gamma, expr.right, bindings)
-        names = {
-            "l": Capture(S.value(left), both(left_ok, S.is_ready(left))),
-            "r": Capture(S.value(right), both(right_ok, S.is_ready(right))),
-        }
-        op = (a.Compare(expr.op, a.Var("l"), a.Var("r")) if isinstance(expr, a.Compare)
-              else type(expr)(a.Var("l"), a.Var("r")))
-        val = lt.pure(op, names)
-        if isinstance(expr, a.Compare):
-            return val.value, val.defined
-        return INT, S.ready(val.value, NO_LOANS), val.defined

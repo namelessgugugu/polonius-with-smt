@@ -50,7 +50,7 @@ def _return_prefixes(source: ast.MutRef, result: ast.MutRef) -> tuple[ast.FieldP
         return ()
 
     def visit(data: ast.DataType, prefix: ast.FieldPath):
-        if data == result.data or isinstance(data, ast.IntArray) and isinstance(result.data, ast.IntType):
+        if data == result.data or (isinstance(data, ast.Array) and data.element == result.data):
             if all(prefix + p in source.mask for p in result.mask):
                 yield prefix
         elif isinstance(data, ast.Pair):
@@ -63,7 +63,9 @@ def _return_prefixes(source: ast.MutRef, result: ast.MutRef) -> tuple[ast.FieldP
 def _is_data(data: ast.DataType) -> bool:
     if isinstance(data, ast.Pair):
         return _is_data(data.first) and _is_data(data.second)
-    return isinstance(data, (ast.IntType, ast.IntArray))
+    if isinstance(data, ast.Array):
+        return isinstance(data.element, ast.IntType)
+    return isinstance(data, ast.IntType)
 
 
 class NaiveLowering(StructuredLowering[Lowered]):
@@ -131,7 +133,7 @@ class NaiveLowering(StructuredLowering[Lowered]):
                 fields = selected if selected and selected != ast.leaf_paths(part) else None
                 return PlaceInfo(base.path.project(f".{expr.index}"), ast.Own(part, fields), base.writable,
                                  ast.Field(base.expr, expr.index))
-            if isinstance(expr, ast.Index) and isinstance(data, ast.IntArray):
+            if isinstance(expr, ast.Index) and isinstance(data, ast.Array):
                 term = self.observe(expr.index, env, point)
                 index = str(expr.index) if type(expr.index) is int else "*"
                 return PlaceInfo(base.path.project(f"[{index}]"), INT, base.writable, ast.Index(base.expr, term))
@@ -145,7 +147,7 @@ class NaiveLowering(StructuredLowering[Lowered]):
             return type(expr)(self.observe(expr.left, env, point), self.observe(expr.right, env, point))
         if isinstance(expr, ast.Len):
             array = self.place(expr.place, env, point)
-            if not isinstance(array.mode, ast.Own) or not isinstance(array.mode.data, ast.IntArray):
+            if not isinstance(array.mode, ast.Own) or not isinstance(array.mode.data, ast.Array):
                 raise ProgramError(f"{self.ir.points[point].site}: len requires an array")
             self.use(array, point)
             return array.mode.data.length

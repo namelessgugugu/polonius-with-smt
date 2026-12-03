@@ -8,7 +8,7 @@ from pathlib import Path
 
 from frontend.control_flow import ProgramError
 from frontend.lab_ast import (
-    Add, Assign, At, Borrow, Call, Compare, Deref, Empty, Extern, Field, If, Index, IntArray,
+    Add, Array, Assign, At, Borrow, Call, Compare, Deref, Empty, Extern, Field, If, Index,
     IntType, Len, Let, MutRef, Own, Pair, PairNode, Param, Program, Ready, Reborrow, Signature,
     Sub, Var, While,
 )
@@ -91,7 +91,7 @@ def return_left(narrow: bool = False) -> Program:
 
 def take_at() -> Program:
     """Value-refined contract passing element a[i] to an extern and proving main's postcondition."""
-    data = IntArray(4)
+    data = Array(IntType(), 4)
     k, x, y, i = map(Var, ("k", "x", "y", "i"))
     selected = Own(data, need=At(k, Ready("x")))
     integer = Own(IntType(), need=Ready("k"))
@@ -134,9 +134,10 @@ def loop(safe: bool = False) -> Program:
 def array(strict: bool = True) -> Program:
     """Simultaneous mutable borrows of a[i] and a[j] separated by i < k <= j (or conflicting when i <= k)."""
     a, i, k, j, p, q, u = map(Var, ("a", "i", "k", "j", "p", "q", "u"))
-    ref = MutRef("a", IntType())
+    integer = IntType()
+    ref = MutRef("a", integer)
     keep = Extern("keep", Signature(("a",), (Param("p", ref),), ref))
-    params = (Param("input", Own(IntArray(4))),) + tuple(Param(v.name, Own(IntType())) for v in (i, k, j))
+    params = (Param("input", Own(Array(integer, 4))),) + tuple(Param(v.name, Own(integer)) for v in (i, k, j))
     body = (
         Let("p", Borrow(Index(a, i))), Let("u", Call("keep", (p,))),
         Let("q", Borrow(Index(a, j))), Assign(Deref(u), 1), Assign(Deref(q), 2),

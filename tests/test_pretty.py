@@ -3,7 +3,7 @@ import unittest
 
 from demo import EXAMPLES, array, pair_split, partial_reborrow, take_at
 from frontend.lab_ast import (
-    Add, Arr, Array, Compare, Deref, Empty, Field, ForAllIndex, Index, IntArray, IntType,
+    Add, Arr, Array, Compare, Deref, Empty, Field, ForAllIndex, Index, IntType,
     LoopInvariant, MutRef, Own, Pair, PairNode, Param, Program, Ready, Signature, Sub, Var,
     When, While,
 )
@@ -53,7 +53,8 @@ class PrettyPrinterTests(unittest.TestCase):
         quant = ForAllIndex("h", 1, 4, Compare("==", Index(Var("after"), Var("h")), Index(Var("before"), Var("h"))))
         self.assertEqual(format_predicate(quant), "forall h in [1, 4). after[h] == before[h]")
 
-        nested = Array(Pair(IntType(), IntArray(3)), 4)
+        integer = IntType()
+        nested = Array(Pair(integer, Array(integer, 3)), 4)
         inv = LoopInvariant((("i", Ready("p")),), (Compare("<=", 0, Var("p")),))
         loop_prog = Program(
             (),

@@ -7,8 +7,6 @@ from . import lab_ast as a
 def format_data(data: a.DataType) -> str:
     if isinstance(data, a.IntType):
         return "int"
-    if isinstance(data, a.IntArray):
-        return f"int[{data.length}]"
     if isinstance(data, a.Array):
         if isinstance(data.element, a.IntType):
             return f"int[{data.length}]"

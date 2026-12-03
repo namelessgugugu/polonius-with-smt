@@ -2,7 +2,7 @@
 
 为了避免“静态分析器自己检验自己”的循环论证，`polonius-lab` 建立了三层独立验证体系：
 
-1. **单元测试（`tests/`）**：覆盖 AST/Pretty-Printer、逻辑权限树、循环提示、契约边界与状态转移的 120+ 项回归测试；
+1. **单元测试（`tests/`）**：共 10 个模块、131 个测试方法，覆盖 AST、Pretty-Printer、逻辑权限树、循环提示、契约边界与状态转移；另有 5 个可单独运行的 [AST doctest 示例](../frontend/lab_ast.py)；
 2. **独立具体解释器 Oracle（`experiments/`）**：在 113 个程序、381 组具体输入与外部实现上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度；
 3. **官方 Rust Polonius CLI 差分测试（[test_baseline.py](../tests/test_baseline.py)）**：将本项目 Python 版 Naive 求解器与官方 Rust Polonius 源码编译出的二进制逐元组比对，确保基线实现零偏差。
 
@@ -14,10 +14,10 @@
 
 - **动态借用栈模型**：每个具体整数单元与数组头（`Cell`）维护一个动态借用 tag 栈；每次运行时借用分配全局唯一的新 tag，再借用时固定被选中的物理存储单元；经所有者或祖先访问时，弹出并撤销该单元上更深层的所有后代 tag。
 - **契约与外部实现核对**：
-  - 调用外部函数时，解释器严格按语义先从左到右移动所有实参，再核对权限视图、前件 `requires` 并冻结入口快照；
+  - 调用外部函数时，解释器严格按语义先从左到右移动全部实参，再按形参顺序核对权限视图并捕获入口快照（含同一视图内的跨下标快照，见 [语言与契约手册](language-and-contracts.md)），最后基于这些快照检查 `requires`；
   - 执行绑定的具体函数体后，核对返回值权限、后件 `ensures`（在有限数组上逐下标展开验证 `ForAllIndex`）以及返回引用是否指向物理同一子位置；
   - 同一外部函数签名可以挂接**多份不同实现**（例如分别返回 `a[0]` 与 `a[1]`，或在返回前修改决定视图的下标）。
-- **负对照验证**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 刻意构造违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），确认解释器能够准确将其归类为 `BadExtern`（外部实现违约）而非误判调用方。
+- **负对照与边界回归**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 既覆盖了外部调用实参与 `main` 返回值上的跨下标快照（及读取未定义快照的诊断），也刻意构造违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），确认解释器能够准确将其归类为 `BadExtern`（外部实现违约）而非误判调用方。
 
 ---
 
@@ -51,9 +51,23 @@
 
 ## 3. 官方 Rust Polonius CLI 差分测试
 
-`tests/test_baseline.py` 将本项目 Python 实现的 `baseline.loan_analysis.solve` 与官方 Rust Polonius CLI（提交 [`bfd4c945`](https://github.com/rust-lang/polonius/tree/bfd4c945b7713d0e66a3cde80475d9a4494740df)）的六类输出（`origin_live_on_entry`、`subset`、`origin_contains_loan_on_entry`、`loan_live_at`、`errors`、`move_errors`）逐元组比对。
+差分测试（[test_baseline.py](../tests/test_baseline.py)）遍历 `cases()` 的 57 个程序：对每个程序，用本项目的 Naive 前端生成同一份输入 facts，分别送入 Python 求解器 `baseline.loan_analysis.solve` 与官方 Rust Polonius CLI（提交 [`bfd4c945`](https://github.com/rust-lang/polonius/tree/bfd4c945b7713d0e66a3cde80475d9a4494740df)）的 `Naive` 模式，逐元组比对六张关系表：
 
-默认查找工作区内的 `..\.work\polonius-baseline-ref\upstream\target\debug\polonius.exe`，也可通过环境变量 `POLONIUS_BIN` 指定二进制路径。
+- **三张错误表**：`errors`、`move_errors`、`subset_errors`；
+- **三张分析表**：`loan_live_at`、`origin_live_on_entry`、`origin_contains_loan_at`。
+
+测试优先读取环境变量 `POLONIUS_BIN`；未设置时在 Windows 上默认查找 `..\.work\polonius-baseline-ref\upstream\target\debug\polonius.exe`。若二进制不存在，`unittest` 会将该项标为 `skipped`。
+
+首次编译官方 CLI 时，可在 `polonius-lab/` 目录下执行：
+
+```powershell
+$upstream = '..\.work\polonius-baseline-ref\upstream'
+git clone --no-checkout https://github.com/rust-lang/polonius.git $upstream
+git -C $upstream checkout --detach bfd4c945b7713d0e66a3cde80475d9a4494740df
+cargo build --locked --manifest-path "$upstream\Cargo.toml" --bin polonius
+```
+
+> **提示**：若工作区已有依赖缓存，可在 `cargo build` 前设置 `$env:CARGO_HOME = (Resolve-Path '..\.work\polonius-baseline-ref\cargo').Path` 复用缓存。
 
 ---
 
@@ -73,7 +87,15 @@
 .\.venv\Scripts\python.exe -m experiments.borrow_check --group extern
 .\.venv\Scripts\python.exe -m experiments.borrow_check --case extern-choose-write-0
 
-# 3. 导出 Polonius facts 并调用官方 CLI 复现（若已编译官方二进制）
+# 3. 单独运行 57 个程序的官方差分测试
+.\.venv\Scripts\python.exe -m unittest -v tests.test_baseline.BaselineTests.test_upstream_naive_on_identical_facts
+
+# 4. 导出单个示例的 facts 并查看官方 CLI 输出
+$polonius = if ($env:POLONIUS_BIN) {
+    $env:POLONIUS_BIN
+} else {
+    '..\.work\polonius-baseline-ref\upstream\target\debug\polonius.exe'
+}
 .\.venv\Scripts\python.exe -m demo branch --engine baseline --facts ..\.work\branch-facts
-& ..\.work\polonius-baseline-ref\upstream\target\debug\polonius.exe -a Naive --show-tuples -v -o ..\.work\branch-output ..\.work\branch-facts
+& $polonius -a Naive --show-tuples -v -o ..\.work\branch-output ..\.work\branch-facts
 ```

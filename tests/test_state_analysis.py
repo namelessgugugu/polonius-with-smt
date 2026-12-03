@@ -7,7 +7,7 @@ from baseline import analyze as baseline
 from baseline.loan_analysis import solve
 from baseline_demo import affine, array, branch, guard, loop, reborrow_snapshot
 from frontend.lab_ast import (
-    Add, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntArray, IntType,
+    Add, Array, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntType,
     Let, MutRef, Own, Pair, Param, Program, Signature, Var, While,
 )
 from state_analysis import Gamma, Root, analyze
@@ -73,7 +73,7 @@ class SymbolicStateTests(unittest.TestCase):
                 self.assertEqual([(d.site, d.loan) for d in result.diagnostics], [("body[4]", "L0")])
 
     def test_orphaned_loan_is_removed_from_saved_and_ready_leaves_but_inputs_survive(self):
-        data = Pair(IntArray(2), INT)
+        data = Pair(Array(INT, 2), INT)
         p, q, t = map(Var, ("p", "q", "t"))
         sig = Signature(("a", "b"), (Param("p", MutRef("a", data)), Param("q", MutRef("b", data))), MutRef("a", INT))
         body = (Let("r", p, True), Let("s", Borrow(Deref(r))),
@@ -280,7 +280,7 @@ class SymbolicStateTests(unittest.TestCase):
             self.assertEqual(analyze(tree).accepted, accepted)
         # Evaluating the subscript reclaims the owner after the base address was formed.
         tree = program((Let("a", Var("arg"), True), Let("r", Borrow(arr)),
-                        Assign(Index(Deref(r), Index(arr, 0)), 7)), (Param("arg", Own(IntArray(2))),))
+                        Assign(Index(Deref(r), Index(arr, 0)), 7)), (Param("arg", Own(Array(INT, 2))),))
         self.assertEqual([(d.kind, d.phase) for d in analyze(tree).diagnostics], [("borrow", "write")])
 
     def test_one_bad_branch_and_same_loan_site_on_a_backedge(self):
@@ -428,7 +428,7 @@ class RefinementTests(unittest.TestCase):
 
     def test_nested_pair_and_smt_array_values(self):
         a = Var("a")
-        data = Pair(IntArray(4), INT)
+        data = Pair(Array(INT, 4), INT)
         for borrowed in (False, True):
             extra = (Let("r", Borrow(a)),) if borrowed else ()
             obj = Deref(r) if borrowed else a

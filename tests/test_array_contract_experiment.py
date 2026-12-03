@@ -5,7 +5,7 @@ from frontend import lab_ast as a
 from experiments.borrow_check import compare
 from experiments.cases import Implementation, array_cases, contract_cases
 from experiments.concrete import BadExtern, Body, BoundsExit, OutsideDomain, Violation, check_execution
-from experiments.concrete_views import ArrayData, allocate, supplies_subobject
+from experiments.concrete_views import ArrayData, allocate, cells, select, supplies_subobject
 from state_analysis import analyze
 
 
@@ -121,11 +121,53 @@ class ArrayContractExperimentTests(unittest.TestCase):
             check_execution(case.tree, ((7, 8, 9),), bodies={"edit": Body(returns=0)})
 
     def test_return_comes_from_one_physical_subobject(self):
-        grid = allocate(a.Array(a.IntArray(2), 2), ((7, 7), (7, 7)))
+        grid = allocate(a.Array(a.Array(a.IntType(), 2), 2), ((7, 7), (7, 7)))
         left, right = grid.items
         self.assertTrue(supplies_subobject(grid, ArrayData([None, right.items[1]], None)))
         self.assertFalse(supplies_subobject(grid, ArrayData([left.items[0], right.items[1]], None)))
         self.assertFalse(supplies_subobject(grid, right.header))
+
+    def test_pair_field_can_read_a_later_array_elements_snapshot(self):
+        integer = a.IntType()
+        data = a.Array(a.Pair(integer, integer), 2)
+        later_left = a.Index(a.Var("xs"), 1)
+        fields = a.PairNode(a.Ready("xs"), a.When(a.Compare("==", later_left, 0), a.Ready()))
+        view = a.Own(data, need=a.Arr("h", fields))
+        params = (a.Param("p", a.Own(data)),)
+        p = a.Var("p")
+        take = a.Extern("take", a.Signature((), (a.Param("arg", view),), None))
+        returning = a.Program((), a.Signature((), params, view), (), p)
+        calling = a.Program((take,), a.Signature((), params, None), (a.Call("take", (p,)),))
+        for tree in (returning, calling):
+            self.assertTrue(analyze(tree).accepted)
+            for second in (0, 9):
+                with self.subTest(boundary="return" if tree is returning else "call", second=second):
+                    check_execution(tree, (((8, 3), (second, 4)),), bodies={"take": Body()})
+
+        # With only xs[0] granted, the same read must still fail at the return.
+        partial = a.When(a.Compare("==", a.Var("h"), 0), a.Ready("xs"))
+        missing = replace(view, need=a.Arr("h", replace(fields, first=partial)))
+        invalid = replace(returning, main=replace(returning.main, result=missing))
+        self.assertFalse(analyze(invalid).accepted)
+        with self.assertRaisesRegex(Violation, "undefined snapshot index 1"):
+            check_execution(invalid, (((8, 3), (0, 4)),))
+
+    def test_nested_array_snapshot_selects_only_the_requested_cells(self):
+        integer = a.IntType()
+        row = a.Pair(integer, a.Array(integer, 2))
+        grid = allocate(a.Array(a.Array(row, 2), 2),
+                        (((0, (10, 11)), (0, (20, 21))), ((1, (30, 31)), (0, (40, 41)))))
+        column = a.Index(a.Index(a.Var("xs"), 1), 0)
+        fields = a.PairNode(a.Ready("xs"), a.At(column, a.Ready("ys")))
+        checked = set()
+        delivered, captures = select(grid, a.Arr("r", a.Arr("c", fields)), {}, checked.add)
+        self.assertEqual(captures["ys"], {0: {0: 11, 1: 21}, 1: {0: 31, 1: 41}})
+        self.assertEqual(checked, set(cells(delivered)))
+        for original_row, result_row in zip(grid.items, delivered.items, strict=True):
+            for original, result in zip(original_row.items, result_row.items, strict=True):
+                self.assertIs(result[0], original[0])
+                self.assertIsNone(result[1].header)
+                self.assertEqual(result[1].items, [None, original[1].items[1]])
 
     def test_repeated_extern_call_checks_each_index_and_postcondition(self):
         case = self.cases["extern-loop-cursor"]
