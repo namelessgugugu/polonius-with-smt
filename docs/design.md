@@ -14,6 +14,8 @@ Polonius Naive 的核心机制是**在访问点立即报错**：它先用反向�
 - **只有当后续程序在某条可达路径上真正使用一个可能已失效的引用时，才报告借用错误**；
 - 因为不需要反向 liveness，借用权限、整数值、数组下标和分支路径条件可以统一保存在同一个符号状态 $\Gamma$ 中，由 Z3 一次性协同推理。
 
+**精度保证（不减弱 Polonius 的能力）**：去掉反向 liveness 并不会牺牲 Polonius 原有的接受能力。即使退化到不使用值精化、数组下标与 `len` 的纯前向核心片段（`int`、嵌套 `pair`、可变引用与整值签名），任何被 Polonius Naive 接受的程序也同样会被前向 $\Gamma$ 分析接受，即 $\operatorname{Accept}(N) \subseteq \operatorname{Accept}(F)$。这一相对精度结论的非形式化论证见 [纯前向 Γ 借用分析相对于 Polonius Naive 的精度](forward_naive_proof.md)（通过追溯“延迟报错点 $\to$ 触发失效的访问点”与 Naive 反向活跃性及 R1–R9 规则建立对应关系）。
+
 ---
 
 ## 2. 状态 Γ 与类型导向的 SMT 权限树
