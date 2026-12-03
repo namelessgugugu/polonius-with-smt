@@ -1,0 +1,149 @@
+# 软件分析 lab 小语言 v0.6
+#
+# 这里用程序写法展示 lab_ast.py 中的 AST。<x> 表示语法类别，引号标出字面符号。
+# X* 表示零项或多项，X? 表示可选项，ε 表示空。括号可标明分组，例如 i - (j + 1) 和 (*r).0。
+# <name> 是名字。<lifetime> 写作 'a，在 Python 中存为 "a"。
+# <integer> 是数学整数，<natural> 是非负整数。
+
+# 程序与函数
+
+<program>     ::= <extern>* <main>
+<extern>      ::= extern <name>: <forall> fn(<params>?) -> <result> <contract>;
+<main>        ::= fn main <binders>? (<params>?) -> <result> <contract> { <stmt>* <return> }
+
+<forall>      ::= for <binders> | ε
+<binders>     ::= "<" <lifetimes> ">"
+<lifetimes>   ::= <lifetime> | <lifetime>, <lifetimes>
+<params>      ::= <param> | <param>, <params>
+<param>       ::= <name>: <type>
+
+<result>      ::= <type> | void
+<return>      ::= return <value>; | return;
+<contract>    ::= (requires <predicates>)? (ensures <predicates>)?
+<predicates>  ::= <predicate> | <predicate>, <predicates>
+
+# 类型
+
+<type>        ::= own <data> <view>
+                | &<lifetime> mut <data> <view>
+
+<data>        ::= int
+                | int[<natural>]
+                | array "<" <data>, <natural> ">"
+                | pair "<" <data>, <data> ">"
+
+<view>        ::= "~" <node> | "@{" <paths> "}" | ε
+<paths>       ::= <field-path> | <field-path>, <paths>
+<field-path>  ::= <field> | <field> <field-path>
+<field>       ::= .0 | .1
+
+# 省略 <view> 表示 Full。@{...} 是 pair 字段视图的简写，路径必须存在。
+# 例如 pair<pair<int, int>, int[4]>@{.0.1, .1} 授予一个整数和整个数组。
+# 一条路径包含它的整棵子树。@{.0} 与 @{.0.0, .0.1} 在这个类型上等价。
+
+# 权限需求及值快照
+
+<node>        ::= Full | Empty | Ready "(" <name>? ")"
+                | Pair "(" <node>, <node> ")"
+                | At "(" <pure>, <node> <header> ")"
+                | Arr "(" <name> "↦" <node> <header> <length> ")"
+                | if <pure-comparison> then <node> else <node>
+<header>      ::= ", header" | ε
+<length>      ::= ", length =" <name> | ", length =" <natural> | ε
+<pure>        ::= <integer> | <snapshot> | <pure> + <pure> | <pure> - <pure>
+<snapshot>    ::= <name> | <snapshot>[<pure>]
+<predicate>   ::= <pure-comparison> | forall <name> in "[" <pure>, <pure> ")" "." <predicate>
+<pure-comparison> ::= <pure> <relation> <pure>
+
+# 参数与返回值按 Node 交付。Empty 可由任意子树满足，接收方得到空槽。
+# Ready 的名字绑定当前整数。At 选择一个界内位置，Arr 的元素捕获按其下标索引。
+# 前件使用形参的入口快照，后件也可使用结果的快照。逗号分隔的比较均须成立。
+# Python 中的 PairNode、When、Array(element, length) 分别构造 pair 需求、条件需求和递归数组类型。
+
+# 语句与控制流
+
+<stmt>        ::= let <mutable> <name> = <rhs>;
+                | <place> = <rhs>;
+                | <call>;
+                | if <comparison> <block> <else>
+                | while <comparison> <invariant>? <block>
+
+<mutable>     ::= mut | ε
+<block>       ::= { <stmt>* }
+<else>        ::= else <block> | ε
+<invariant>   ::= invariant "(" <slot-specs>? ")" (where <predicates>)?
+<slot-specs>  ::= <name> "~" <node> | <name> "~" <node>, <slot-specs>
+
+<comparison>  ::= <term> <relation> <term>
+<relation>    ::= == | != | < | <=
+
+# 位置、值与调用
+
+<place>       ::= <name>
+                | *<place>
+                | <place>.0
+                | <place>.1
+                | <place>[<term>]
+
+<rhs>         ::= <value> | <call>
+<value>       ::= <owned-term> | &mut <place> | reborrow "(" <place>, <node> ")"
+<call>        ::= <name>(<args>?)
+<args>        ::= <name> | <name>, <args>
+
+# 拥有上下文。单独的 <name> 可以移动任意类型，加减的操作数须为 int。
+<owned-term>  ::= <integer>
+                | <name>
+                | len(<place>)
+                | <owned-term> + <owned-term>
+                | <owned-term> - <owned-term>
+
+# 观察上下文。比较的两侧及数组下标可以读取位置中的整数。
+<term>        ::= <integer>
+                | <place>
+                | len(<place>)
+                | <term> + <term>
+                | <term> - <term>
+
+# 示例
+
+#   extern take_right: fn(p: own pair<int, int>@{.1}) -> void;
+#   extern first: for<'a> fn(r: &'a mut pair<int, int>@{.0}) -> &'a mut int;
+#   extern touch: for<'a> fn(p: &'a mut int) -> void;
+#
+#   fn main(input: own int[4]) -> void {
+#       let mut a = input;
+#       let mut i = 0;
+#       while i < len(a) {
+#           let p = &mut a[i];
+#           touch(p);
+#           i = i + 1;
+#       }
+#       return;
+#   }
+
+# 语义约定
+
+# · 签名显式绑定其中的每个生命周期名，各绑定名互异，调用时逐次实例化。
+#   返回的借用须来自签名允许的输入借用。void 及函数末尾的 return; 在 AST 中均记为 None。
+# · 所有值采用仿射所有权，包括整数。按值使用会移动整个绑定，部分聚合也可整体移动。
+#   调用从左到右把实参移入临时槽，随后一起检查需求与前件。全部实参的源槽均为空。
+#   形参与 let 绑定只读，let mut 可用同类型的新值回填存储。
+#   赋值先求右侧。按值加减从左到右消费操作数，i = i + 1 因而能在一次赋值中回填 i。
+# · 比较及下标中的加减只观察整数，可以重复读取有权限的同一位置。len 观察已初始化数组
+#   的静态长度。字段、元素和 *r 可以被观察、写入或再借用。移动的实参仍写作绑定名。
+# · &mut 建立完整可变借用。reborrow 按 Node 选择子权限，目的叶继承父叶的 loan 集合并加入新编号。外部函数只能经
+#   传入的引用权限改写调用者内存。返回的引用来自同一生命周期的某个输入引用所授权的
+#   兼容子位置，其全部结果字段必须来自该子位置。普通数据不能含有引用。
+# · 可变所有者可以整块回填缺失的目标，从绑定到目标的每个严格祖先都须存在。
+#   收到 Pair(Empty, Ready()) 的可变局部值，可以写 p.0 = replacement，之后可以写 p.0.1。
+#   收到 Pair(Pair(Empty, Empty), Ready()) 时，p.0 容器已存在，可以直接给其子字段赋值。
+#   经引用覆盖要求目标上已有完整权限。数组有独立的头权限和逐下标的递归子槽。
+#   仅导航的引用可定位已获准的元素。通过引用显式观察长度须持有或能收回头权限。
+#   下标越界终止本次执行。&mut a[i] 借用当时选中的元素，之后改写 i，引用仍指向该元素。
+#   整个聚合与其字段或元素重叠，不同字段分离。
+# · if 和 while 每次判断一个比较。嵌套 if 的各条路径可累积多个比较事实。
+#   while 在每轮开始前重新判断，允许零次迭代。块内绑定以该块为作用域，每轮重新建立。
+# · 访问所有者或父引用可以收回相应位置的权限。冲突的旧子引用失效，后续使用它将产生
+#   借用错误。再次执行同一借用点会创建新的引用值。旧引用可能跨越回边继续存在。
+#   refined 在一次借用选中的各个叶上记录同一 loan 编号。收回任一这样的叶时，
+#   携带该编号的引用叶一同失效。循环中的同一借用点重用这个编号。
