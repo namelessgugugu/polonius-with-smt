@@ -1,44 +1,143 @@
-# 项目架构图
+# 系统架构与代码导读
 
-`frontend/`、`baseline/`、`state_analysis/` 是项目根目录下并列的三个 Python 包。图中连线表示代码归属，包内文件名相对于该包目录。两套静态检查器共用 `frontend/` 的 AST 和 CFG 构造代码。具体解释器归在验证部分，它直接执行源 AST，为静态判定提供对照。
+本文说明 `polonius-lab` 的模块划分、端到端数据流，以及推荐的源码阅读顺序。
+
+## 总体架构与数据流
+
+项目由三个并列的核心包（`frontend/`、`baseline/`、`state_analysis/`）以及验证与演示层（`experiments/`、`demo.py`、`tests/`）组成。源程序统一表示为 `frontend.lab_ast.Program`，随后可以并行送入三条完全独立的路径：
+
+1. **前向 $\Gamma$ 检查器（`state_analysis/`）**：核心实现，基于 Z3 做路径敏感与值精化的借用检查。
+2. **Polonius Naive 基线（`baseline/`）**：参考实现，在整值签名片段上导出 Datalog facts 并做关系不动点求解。
+3. **独立具体解释器（`experiments/concrete.py`）**：动态执行源 AST，作为检验静态分析健全性的 Oracle。
+
+```mermaid
+flowchart LR
+    ast["Program AST<br/>frontend/lab_ast.py"]
+    pretty["表面语法渲染<br/>frontend/pretty.py"]
+    cfg["共享结构化 CFG 构造<br/>frontend/control_flow.py"]
+
+    ast --> pretty
+    ast --> cfg
+    ast --> concrete
+
+    subgraph baselinePkg ["baseline/ · Polonius Naive 基线"]
+        blLower["NaiveLowering<br/>baseline/lowering.py"]
+        blSolve["关系不动点求解<br/>baseline/loan_analysis.py"]
+        blOut["Analysis & Diagnostics"]
+        blLower --> blSolve --> blOut
+    end
+
+    subgraph gammaPkg ["state_analysis/ · 前向 Γ 检查器"]
+        irLower["RefinedCFG + 有序指令<br/>refined_ir.py · contracts.py"]
+        engine["Engine 不动点求解器<br/>solver.py · loop_hints.py"]
+        transfer["单点转移与 SMT 上下文<br/>transfer.py · smt_context.py · logical_tree.py"]
+        res["StateAnalysis & SlotView<br/>results.py"]
+        irLower --> engine
+        engine <--> transfer
+        engine --> res
+    end
+
+    subgraph oraclePkg ["experiments/ · 独立验证"]
+        concrete["具体解释器<br/>concrete.py · concrete_views.py"]
+        compare["批量对照<br/>borrow_check.py · cases.py"]
+        concrete --> compare
+    end
+
+    cfg --> blLower
+    cfg --> irLower
+    blOut --> compare
+    res --> compare
+```
+
+### 为什么两套静态检查器共享 CFG？
+
+[control_flow.py](../frontend/control_flow.py) 中的 `StructuredLowering` 统一完成了：
+- 为嵌套作用域中的同名变量分配唯一 `Binding.key`（消除遮蔽导致的别名）；
+- 为每个 CFG 程序点标注统一的 `(site, phase)` 源码坐标（例如 `("body[3]", "write")`）；
+- 构建结构化的分支守卫边与循环头节点。
+
+因此，即使 `baseline` 与 `state_analysis` 给出不同的判定，两者都可以把诊断精确映射回源程序的同一条语句和求值阶段；`StateAnalysis.reachable_facts()` 也能将 $\Gamma$ 剪枝后的可达子图直接翻译回 Polonius facts 进行对照。
+
+---
+
+## `state_analysis/` 内部流水线
+
+前向 $\Gamma$ 检查器内部按照 **“前端校验与降级 → SMT 编码与求解上下文 → 单点转移语义 → 全局不动点求解 → 只读查询”** 分为清晰的分层：
 
 ```mermaid
 flowchart TB
-    lab["Polonius 借用检查实验"]
-    lab --- front["frontend/ · 语言与共享前端<br/>语言语法 · language.bnf<br/>AST 与签名 · lab_ast.py<br/>CFG 构造 · control_flow.py"]
-    lab --- naive["baseline/ · Polonius Naive 基线<br/>入口 · baseline.analyze<br/>facts 生成 · lowering.py<br/>关系求解 · loan_analysis.py"]
-    lab --- gamma["state_analysis/ · 前向 Γ 检查器<br/>入口 · state_analysis.analyze"]
-    lab --- validation["运行与验证"]
-
-    gamma --- ir["有序指令与契约<br/>refined_ir.py<br/>contracts.py"]
-    gamma --- transfer["逻辑权限树与单点转移<br/>logical_tree.py<br/>transfer.py"]
-    gamma --- solver["循环候选与不动点求解<br/>loop_hints.py<br/>solver.py"]
-    gamma --- queries["结果查询<br/>results.py"]
-
-    validation --- concrete["独立具体解释器<br/>experiments/concrete.py<br/>experiments/concrete_views.py"]
-    validation --- comparison["对照实验与用例<br/>experiments/borrow_check.py<br/>experiments/cases.py"]
-    validation --- entry["命令行与回归测试<br/>baseline_demo.py · tests/"]
+    prog["Program AST"] --> contracts["contracts.py<br/>静态校验签名、Node 视图与快照作用域"]
+    contracts --> ir["refined_ir.py<br/>生成 RefinedCFG 与按求值顺序排列的 Operation"]
+    ir --> ctx["smt_context.py (SmtContext)<br/>Loan 注册表 · Z3 双求解器与缓存 · 诊断归因 · 纯观察"]
+    tree["logical_tree.py<br/>类型导向 SMT Datatype · weaken · update_selected"] -.提供树操作.-> ctx
+    tree -.提供树操作.-> transfer
+    ctx --> transfer["transfer.py (Transfer)<br/>entry · location · touch/reclaim/release/kill_unborrowed<br/>lend · write · apply/opaque_source · finish"]
+    hints["loop_hints.py<br/>依赖切片：整数阈值与关系守卫"] -.提供候选.-> solver
+    transfer --> solver["solver.py (Engine)<br/>优先级工作表 · 守卫合流 merge · 循环头谓词抽象 loop_entry"]
+    solver --> results["results.py (StateAnalysis / SlotView)<br/>slot_at · loans_at · proves_at · reachable_facts"]
 ```
 
-## 语言与共享前端
+### 三层类层次：`SmtContext` → `Transfer` → `Engine`
 
-两个检查器和具体解释器共享同一套抽象语法树（AST）。一个 `Program` 包含 `main` 的函数体和签名，以及外部函数声明。两个静态检查器还共用控制流图（CFG）的构造代码。它为不同作用域的同名变量分配不同的绑定 ID，并记录每个程序点属于哪条源语句、处在哪个求值阶段。因此，两个检查器即使给出不同的判定，也可以把诊断定位到原程序中相应的操作。[语言定义](../frontend/lab_ast.py) · [CFG 构造](../frontend/control_flow.py)
+为了同时保证模块职责单一和查询/测试接口简洁，`state_analysis` 的核心运行态分为三层：
 
-## 静态检查器
+1. **`SmtContext`（[smt_context.py](../state_analysis/smt_context.py)）**：负责底层基础设施——持有降级后的 `RefinedCFG`、为输入借用（`I_<param>`）与局部借用点（`L0`, `L1`, ...）分配整数 ID、封装主求解器 `solver` 与轻量候选求解器 `inference_solver`（带证明缓存）、记录诊断 `Diagnostic` 以及实现纯表达式观察 `inspect`。
+2. **`Transfer(SmtContext)`（[transfer.py](../state_analysis/transfer.py)）**：专注**单个程序点的操作语义**——解释 `Read`、`Take`、`Lend`、`Write`、`Apply`、`Finish`、`DropSlots` 七种有序指令，管理借用签发、失效（`touch`/`invalidate`）、回收（`reclaim`/`release`）和死 loan 清理（`kill_unborrowed`）。
+3. **`Engine(Transfer)`（[solver.py](../state_analysis/solver.py)）**：专注**全图数据流不动点**——维护工作表、执行共享选择器的分支合流 `merge`、并在循环头通过有限候选谓词集合进行归纳拓宽（widening）。
 
-**Polonius Naive 是比较精度的基线。** 在它支持的整值签名片段上，`baseline/lowering.py` 把借用签发、访问、覆盖等操作记录为关系事实（facts）。`baseline/loan_analysis.py` 计算各程序点上哪些 origin 活跃、每个 origin 可能包含哪些借用（loan），据此报告冲突。[生成 facts](../baseline/lowering.py) · [关系求解](../baseline/loan_analysis.py)
+---
 
-**前向 Γ 检查器是本项目的主要实现。** 它独立维护每个可达程序点入口的符号状态 Γ。Γ 记录各绑定和临时槽的权限与值，以及这些值满足的逻辑约束。图中 Γ 下方的四个模块分别承担以下职责。
+## 目录与模块职责总览
 
-| 模块 | 与相邻模块的分工 |
+### `frontend/` —— 语言定义、渲染与共享前端
+
+| 文件 | 职责 |
 |---|---|
-| 有序指令与契约 | 前端检查签名中的权限需求和快照变量是否合法，再把源语句展开成按求值顺序排列的指令。例如，调用的各个实参先分别移动，随后才检查调用。单点转移按这个顺序解释指令。[指令](../state_analysis/refined_ir.py) · [签名规则](../state_analysis/contracts.py) |
-| 逻辑权限树与单点转移 | 权限树用 Z3 项表示整数、pair 字段和数组元素的状态。单点转移决定一次操作怎样改变这棵树。例如，借出一个元素会更新对应槽和新引用的 loan 信息。调用点能否满足前置条件也在这一层检查。[权限树](../state_analysis/logical_tree.py) · [转移规则](../state_analysis/transfer.py) |
-| 循环候选与不动点求解 | 求解器把一个点的出状态传给后继，在分支汇合处合并 Γ。循环头要同时覆盖初次进入和沿回边再次进入的状态。`loop_hints.py` 提供相关的整数阈值和守卫，求解器检验哪些候选谓词可以在循环中一直成立。[循环候选](../state_analysis/loop_hints.py) · [不动点求解](../state_analysis/solver.py) |
-| 结果查询 | 分析结束后，调用方可以用 `slot_at` 查看某个程序点上的变量权限，用 `loans_at` 查看引用可能携带的 loan，用 `proves_at` 查询该点是否能推出一个比较条件。这些查询读取已经求得的 Γ。[查询接口](../state_analysis/results.py) |
+| [language.bnf](../frontend/language.bnf) | 小语言 v0.6 的形式化文法与语义约定说明 |
+| [lab_ast.py](../frontend/lab_ast.py) | 全部 AST 数据类（类型、表达式、语句、权限 `Node`、契约谓词、循环不变量）与结构校验 |
+| [pretty.py](../frontend/pretty.py) | AST Pretty-Printer，将 `Program` 渲染为 `language.bnf` 表面语法 |
+| [control_flow.py](../frontend/control_flow.py) | `ControlFlowGraph`、`PlacePath` 重叠/覆盖判定、`Diagnostic`、`StructuredLowering` 抽象基类 |
 
-## 运行与验证
+### `baseline/` —— Polonius Naive 参考实现
 
-`baseline_demo.py` 用于在一个程序上运行选定的检查器，`tests/` 保存回归用例。批量对照由 `experiments/borrow_check.py` 负责。它从用例集中取出程序，在共同支持的片段上比较 Γ 与 Naive 的接受情况，以观察两种静态分析的精度差异。[单程序入口](../baseline_demo.py) · [用例集](../experiments/cases.py) · [对照实验](../experiments/borrow_check.py)
+| 文件 | 职责 |
+|---|---|
+| [\_\_init\_\_.py](../baseline/__init__.py) | 公开入口 `baseline.analyze(program)` |
+| [lowering.py](../baseline/lowering.py) | `NaiveLowering`：在整值签名片段上生成 Polonius 输入 facts，并将求解结果映射回源码诊断 |
+| [loan_analysis.py](../baseline/loan_analysis.py) | `Facts`、`Output` 以及与官方 Polonius Naive 规则（R1–R9、liveness、move）对齐的集合不动点求解器 |
 
-具体解释器直接执行源 AST，每次借用都分配新的动态标记，在实际存储单元上检查访问。如果一个被 Γ 接受的程序在某组输入和遵守契约的外部函数实现下发生借用错误，这次执行就给出了带有输入和出错位置的反例。[具体解释器](../experiments/concrete.py) · [具体权限与契约](../experiments/concrete_views.py)
+### `state_analysis/` —— 前向符号状态 $\Gamma$ 检查器
+
+| 文件 | 职责 |
+|---|---|
+| [\_\_init\_\_.py](../state_analysis/__init__.py) | 公开入口 `state_analysis.analyze(program, timeout_ms=1500)` |
+| [contracts.py](../state_analysis/contracts.py) | 规范化数据类型、静态校验 `Signature` 与 `Node` 中的快照作用域、枚举外部函数可能的返回子位置 |
+| [refined_ir.py](../state_analysis/refined_ir.py) | 将源语句展开为按求值顺序排列的原子指令（例如先从左到右 `Take` 全部实参，再 `Apply` 调用） |
+| [logical_tree.py](../state_analysis/logical_tree.py) | 类型导向的 Z3 Datatype 构造（`empty`/`ready`/`lent`/`pair`/`arr`）及权限削弱 `weaken`、选择更新 `update_selected` |
+| [smt_context.py](../state_analysis/smt_context.py) | `Gamma`、`Root`、`LoanInfo`、`SmtContext`（loan 注册表、Z3 证明缓存、诊断归因、纯观察） |
+| [transfer.py](../state_analysis/transfer.py) | `Location` 与 `Transfer`（单点转移语义、借用生命周期、外部函数与返回检查） |
+| [loop_hints.py](../state_analysis/loop_hints.py) | 绑定级前后向依赖切片，为循环头收集相关整数阈值与可见守卫表达式 |
+| [solver.py](../state_analysis/solver.py) | `Engine`：前向工作表、守卫合流、循环头有限谓词抽象与显式不变量检验 |
+| [results.py](../state_analysis/results.py) | `StateAnalysis` 与 `SlotView` 只读查询 API，支持导出可达子图的 Polonius facts |
+
+### 演示、实验与测试
+
+| 文件 / 目录 | 职责 |
+|---|---|
+| [demo.py](../demo.py) | 统一命令行入口，内置 15 个对比示例，支持 `--show-code`、`--list`、`--engine`、`--facts` |
+| [baseline_demo.py](../baseline_demo.py) | 向后兼容的旧入口（转发至 `demo.py`） |
+| [experiments/concrete.py](../experiments/concrete.py) · [concrete_views.py](../experiments/concrete_views.py) | 独立具体执行解释器与动态引用栈 / 契约核对 |
+| [experiments/cases.py](../experiments/cases.py) · [borrow_check.py](../experiments/borrow_check.py) | 113 个系统生成的实验用例与批量对照脚本 |
+| `tests/` | 10 个单元测试模块，覆盖语言前端、Pretty-Printer、Naive 差分、逻辑槽、契约、循环提示与具体实验 |
+
+---
+
+## 推荐源码阅读顺序
+
+如果你是第一次阅读本仓库的代码，建议按以下顺序逐步深入：
+
+1. **看例子建立直觉**：先运行 `python -m demo array --show-code` 与 `python -m demo reborrow-snapshot --show-code`，再浏览 [demo.py](../demo.py) 了解程序是如何构造的。
+2. **理解数据模型**：阅读 [logical_tree.py](../state_analysis/logical_tree.py) 前 120 行，看清楚 `Slot(int)`、`Slot(pair)`、`Slot(array)` 如何映射为 Z3 Datatype。
+3. **跟踪单点转移**：阅读 [smt_context.py](../state_analysis/smt_context.py) 和 [transfer.py](../state_analysis/transfer.py) 中的 `touch`、`reclaim`、`release`、`kill_unborrowed`、`lend`、`write`，理解一次借用与撤销如何改写 `Gamma`。
+4. **看全局求解**：阅读 [solver.py](../state_analysis/solver.py) 中的 `merge`、`templates`、`loop_entry` 与 `run`，理解分支合流和循环不动点如何收敛。
+5. **对照基线与 Oracle**：对比阅读 [baseline/loan_analysis.py](../baseline/loan_analysis.py) 与 [experiments/concrete.py](../experiments/concrete.py)，体会静态抽象与动态执行语义之间的对应关系。
