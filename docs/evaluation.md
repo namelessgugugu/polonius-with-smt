@@ -14,18 +14,20 @@
 
 - **动态借用栈模型**：每个整数单元与数组头（`Cell`）维护动态借用 tag 栈。每次借用分配唯一新 tag，再借用时固定选中的物理单元；经所有者或祖先访问时，弹出并撤销该单元上更深层的后代 tag。
 - **契约与外部实现核对**：
-  - 调用外部函数时，先从左到右移动全部实参，再按形参顺序核对权限视图、绑定入口契约逻辑变量（含同一视图内的跨下标逻辑变量，见 [语言与契约手册](language-and-contracts.md)），最后检查 `requires`；
+  - 调用外部函数时，先从左到右移动全部实参，再按形参顺序核对权限视图、绑定入口契约逻辑变量，最后检查 `requires`；
   - 执行具体函数体后，核对返回值权限、`ensures`（在有限数组上逐下标展开检验 `ForAllIndex`）以及返回引用是否指向同一物理子位置；
   - 同一外部函数签名可挂接多份实现（例如分别返回 `a[0]` 与 `a[1]`，或在返回前修改决定视图的下标）。
-- **负对照与边界回归**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 覆盖跨下标逻辑变量回归与未定义逻辑变量诊断，并构造刻意违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），验证解释器将其归类为 `BadExtern` 而非调用方错误。
+- **负对照与边界回归**：[test_array_contract_experiment.py](../tests/test_array_contract_experiment.py) 覆盖同一视图内的跨下标逻辑变量与未定义逻辑变量诊断（见 [Language and Contracts](language-and-contracts.md)），并构造刻意违约的外部函数体（破坏后件、改写未获准下标、返回错误生命周期），验证解释器将其归类为 `BadExtern` 而非调用方错误。
 
 ---
 
 ## Benchmark Results
 
-运行 `python -m experiments.borrow_check` 对 [experiments/cases.py](../experiments/cases.py) 中的全部 113 个程序、381 组（输入 × 外部实现）组合进行评测（默认步数预算为每次执行 128 条语句或循环条件）：
+运行 `python -m experiments.borrow_check` 对 [experiments/cases.py](../experiments/cases.py) 中的全部 113 个程序、381 组（输入 × 外部实现）组合进行评测（默认步数预算为每次执行 128 条语句或循环条件）。
 
-| 实验组 | $\Gamma$ 判定 | 程序数 | 正常完成 | `Violation`（借用/移动/契约等违规） | 下标越界终止 | 输入不满足前件或视图 |
+### $\Gamma$ 与具体执行 Oracle 对照
+
+| 实验组 | $\Gamma$ 判定 | 程序数 | 正常完成 | `Violation` | 下标越界终止 | 输入不满足前件或视图 |
 |---|---|---:|---:|---:|---:|---:|
 | 核心 `int` / `pair` | 接受 | 35 | 68 | **0** | 0 | 0 |
 | 核心 `int` / `pair` | 拒绝 | 35 | 27 | 42 | 0 | 0 |
@@ -36,11 +38,20 @@
 
 `Violation` 表示具体解释器在被测程序中发现借用、移动、权限、类型、返回生命周期或函数契约错误。
 
+### $\Gamma$ 与 Polonius Naive 静态判定对照
+
+在全部 113 个程序中，93 个落在 Polonius Naive 支持的语言子集内，其余 20 个（外部函数契约与嵌套数组）超出 Naive 的表达范围：
+
+| $\Gamma$ 判定 | Naive 接受 | Naive 拒绝 | 超出 Naive 语言 | 合计 |
+|---|---:|---:|---:|---:|
+| $\Gamma$ 接受 | 35 | **9** | 10 | 54 |
+| $\Gamma$ 拒绝 | 1（`array-header-full`） | 48 | 10 | 59 |
+
 ### 关键观察
 
 1. **零健全性反例**：在全部 381 组执行中，没有任何被 $\Gamma$ 接受的程序触发 `Violation`；所有组合均在步数预算内完成，配套外部实现均履约。
-2. **核心片段精度优于 Naive**：在核心 `int` / `pair` 组的 70 个程序中，Polonius Naive 接受的 34 个程序全部被 $\Gamma$ 接受，且 $\Gamma$ 额外接受 `snapshot-y`（条件重绑定父引用后，子引用仍保持指向 `x` 的快照，写 `y` 不冲突）。
-3. **数组头权限差异（`array-header-full`）**：数组组中程序借出整个数组后先读 `len(a)` 再读 `len(*r)`。`baseline` 将数组长度编码为常量因而放行；$\Gamma$ 与具体解释器都将 `header` 建模为独立权限，读 `len(a)` 撤销了 `*r` 的数组头权限，两者在第二次 `len(*r)` 时均报错。
+2. **精度优于 Naive**：在 Naive 支持的 93 个程序中，有 9 个被 Naive 拒绝但被 $\Gamma$ 安全接受（核心组 1 个即 `snapshot-y`，数组组 8 个）；在核心 `int` / `pair` 组的 70 个程序中，Naive 接受的 34 个程序全部被 $\Gamma$ 接受。
+3. **数组头权限差异（`array-header-full`）**：唯一“Naive 接受但 $\Gamma$ 拒绝”的扩展组案例——程序借出整个数组后先读 `len(a)` 再读 `len(*r)`。`baseline` 将数组长度编码为常量因而放行；$\Gamma$ 与具体解释器都将 `header` 建模为独立权限，读 `len(a)` 撤销了 `*r` 的数组头权限，两者在第二次 `len(*r)` 时均报错。
 4. **多实现外部函数的非确定性（`extern-choose-write-0`）**：外部函数签名允许返回 `a[0]` 或 `a[1]` 的输入引用；调用方写 `a[0]` 后再使用返回值。同一输入在返回 `a[0]` 的实现上触发借用错误，在返回 `a[1]` 的实现上正常完成，$\Gamma$ 拒绝该调用方；改为写 `a[2]` 后两份实现均正常完成，$\Gamma$ 亦接受。
 
 出现以下任一情况时，`experiments.borrow_check` 以非零状态码退出：
@@ -48,6 +59,8 @@
 - 核心片段中 Naive 接受但 $\Gamma$ 拒绝（精度反例）；
 - 外部实现违反自身契约（`BadExtern`）；
 - 具体执行耗尽步数预算（`StepLimit`）。
+
+> **说明**：具体执行 Oracle 是在上述有限输入、配套外部实现与 128 步预算内的经验性健全性检验，不替代形式化健全性证明；已知语义边界（如零权限引用返回）见 [Design](design.md)。
 
 ---
 
