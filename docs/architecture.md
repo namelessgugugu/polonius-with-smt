@@ -67,7 +67,7 @@
 `baseline/` 在同一小语言的整值签名子集上实现了完整的 Polonius Naive 参考检查器，用于精度对照及与官方 Rust Polonius CLI 的差分验证：
 
 1. **受限前端降级与事实生成（[lowering.py](../baseline/lowering.py)）**：`NaiveLowering` 继承 `StructuredLowering`，先检查程序不包含 `Node` 契约、非 `int` 元素数组或循环不变量；随后沿 CFG 收集每个程序点的变量使用/定义/移动、借用签发、`subset_base` 以及位置访问与确定覆盖；待全部静态 loan 点收集完毕后（覆盖循环回边），依据 `PlacePath.overlaps` 与 `PlacePath.covers` 生成 `loan_invalidated_at` 和 `loan_killed_at` 事实。
-2. **关系不动点求解（[loan_analysis.py](../baseline/loan_analysis.py)）**：`solve(facts)` 先沿 CFG 反向传播变量与 origin 活跃性，再按 Polonius Naive 的 R1–R9 规则前向求取 `subset`、`origin_contains_loan_at`、`loan_live_at` 及三类错误关系（`errors`、`move_errors`、`subset_errors`）的最小不动点。
+2. **关系不动点求解（[loan_analysis.py](../baseline/loan_analysis.py)）**：`solve(facts)` 先沿 CFG 反向传播变量与 origin 活跃性，再按 Polonius Naive 的规则前向求取 `subset`、`origin_contains_loan_at`、`loan_live_at` 及三类错误关系（`errors`、`move_errors`、`subset_errors`）的最小不动点。
 3. **诊断映射**：`diagnostics_for` 将关系表中的冲突元组按程序点 `(site, phase)` 还原为统一的 `Diagnostic`。
 
 ---
@@ -77,7 +77,7 @@
 验证与演示层独立于两套静态检查器，提供动态健全性检验、交互示例与回归测试：
 
 1. **独立具体执行 Oracle（[concrete.py](../experiments/concrete.py) · [concrete_views.py](../experiments/concrete_views.py)）**：绕过 CFG 降级直接解释执行 `Program` AST，为每个整数单元与数组头维护动态借用 tag 栈；在函数调用与返回处核对权限视图、契约逻辑变量、前后件契约与物理子位置来源，将异常精确区分为 `Violation`（程序违规）、`BoundsExit`、`OutsideDomain`、`BadExtern`（外部实现违约）与 `StepLimit`。
-2. **批量对照（[cases.py](../experiments/cases.py) · [borrow_check.py](../experiments/borrow_check.py)）**：在 113 个系统生成的程序（核心 `int`/`pair`、数组、外部函数三组）和 381 组输入/实现组合上并行运行前向 $\Gamma$、Polonius Naive（核心/支持片段）与具体解释器，自动检测任何健全性反例或核心片段精度回退。
+2. **批量对照（[cases.py](../experiments/cases.py) · [borrow_check.py](../experiments/borrow_check.py)）**：在 113 个系统生成的程序（核心 `int`/`pair`、数组、外部函数三组）和 381 组输入/实现组合上分别运行前向 $\Gamma$、Polonius Naive（核心/支持片段）与具体解释器，自动检测任何健全性反例或核心片段精度回退。
 3. **命令行演示与测试（[demo.py](../demo.py) · `tests/`）**：`demo.py` 提供 15 个可打印表面语法的示例，并通过 `--engine baseline --facts <目录>` 导出供官方 Polonius CLI 使用的输入事实；`tests/` 维护 10 个模块、137 项单元测试（含 57 个程序的官方 Polonius CLI 差分测试）。
 
 ---

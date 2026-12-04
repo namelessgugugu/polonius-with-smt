@@ -53,7 +53,7 @@ print(format_program(take_at()))
 
 ## Permission Views
 
-函数签名的参数与返回值，以及 `Reborrow` 和 `LoopInvariant`，都可附加一个权限视图 `Node`（省略时默认为 `Full()`）：
+函数签名的参数与返回值，以及 `Reborrow` 和 `LoopInvariant`，都可附加一个权限视图 `Node`：
 
 | `Node` 构造器 | 表面语法 | 含义 |
 |---|---|---|

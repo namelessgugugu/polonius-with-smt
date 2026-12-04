@@ -1,8 +1,6 @@
 # Polonius with SMT
 
-`polonius-with-smt` 是一个面向软件分析课程的自选实验项目。我们在 Python 中构建了一个仿 Rust 的小语言，在此基础上
-实现了结合 Polonius 数据流分析与 SMT Solver 的前向 $\Gamma$ Borrow Checker。利用 SMT Solver 实现了路径敏感性、
-数组的 Partial Borrow 和函数层面的 Partial Ownership 等增强功能。
+`polonius-with-smt` 是一个面向软件分析课程的自选实验项目。我们在 Python 中构建了一个仿 Rust 的小语言，在此基础上实现了结合 Polonius 数据流分析与 SMT Solver 的前向 $\Gamma$ Borrow Checker。利用 SMT Solver 实现了路径敏感性、数组的 Partial Borrow 和函数层面的 Partial Ownership 等增强功能。
 
 我们实现并对比了经典 Polonius 算法，并用一套独立的具体解释器进行 Soundness Check。
 
@@ -10,9 +8,7 @@
 
 ## Motivation
 
-经典的 Polonius 算法采用数据流分析，追踪每个引用可能包含的借用（loan），检测是否存在违背 Rust 借用规则的情况（例如，
-同一所有权被多次借出，或在被借出的 loan 尚未返还时修改其内容）。该方法的精度比 Rust 曾经采用的 NLL 等方法更高，
-但仍无法处理以下三类常见场景：
+经典的 Polonius 算法采用数据流分析，追踪每个引用可能包含的借用（loan），检测是否存在违背 Rust 借用规则的情况（例如，同一所有权被多次借出，或在被借出的 loan 尚未返还时修改其内容）。该方法的精度比 Rust 曾经采用的 NLL 等方法更高，但仍无法处理以下三类常见场景：
 
 1. **路径敏感性**：数据流分析在控制流合并处合并抽象值造成精度损失，无法保留不同分支条件之间的路径关联。
 2. **利用数值关系划分 Ownership**：`a[i]` 与 `a[j]` 会被粗粒度地合并为对整个数组 `a` 的借用，无法利用 `i != j` 这样的数值关系证明两次借用互不相交。
@@ -56,8 +52,7 @@ fn main<'b>(
 }
 ```
 
-`element` 函数从一个数组的引用提取特定下标的引用，这里 `view` 和返回值使用相同的 `'a` 的含义是返回值的 loan
-继承自 `view`。
+`element` 函数从一个数组的引用提取特定下标的引用，这里 `view` 和返回值使用相同的 `'a` 的含义是返回引用的 loan 集合不应超过 `view`。
 
 `main` 尝试从输入 `a` 获得两个不同下标处的引用（通过两次将引用再次借出的 reborrow），并使用它们。
 
@@ -92,15 +87,13 @@ fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> vo
 }
 ```
 
-`~` 后的内容，和 reborrow 的第二个参数指定了所需要的所有权视图，`main` 里的 `requires` 给出了调用该函数须
-满足的前提条件，若放到 `extern` 中，则在调用函数时须确保满足条件。
+`~` 后的内容，和 reborrow 的第二个参数指定了所需要的所有权视图，`main` 里的 `requires` 给出了调用该函数须满足的前提条件，若放到 `extern` 中，则在调用函数时须确保满足条件。
 
 ---
 
 ## Design Overview
 
-1. **符号状态 $\Gamma = (\text{slots}, \phi)$**：每个可达 CFG 程序点维护一份从变量（以及临时表达式）到权限树
-的映射 `slots`，以及它们共享的路径约束公式 `phi`。
+1. **符号状态 $\Gamma = (\text{slots}, \phi)$**：每个可达 CFG 程序点维护一份从变量（以及临时表达式）到权限树的映射 `slots`，以及它们共享的路径约束公式 `phi`。
 2. **类型导向的递归 SMT 权限树**：
    ```text
    Slot(int)       = Empty(cause) | Ready(value, W) | Lent(J, W)
@@ -110,11 +103,9 @@ fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> vo
    - $J$（借用者集合）：记录在父节点/所有者叶子上，表示“当前是哪些 loan 对应我的借用”。
    - $W$（依赖集合）：记录在引用叶子上，表示“我这个引用依赖哪些 loan（含祖先与本次借用）”。
    - 数组使用 SMT `Array(Int, Slot(A))` 建模，**SMT sort 数量仅由类型深度决定，与数组长度无关**。
-3. **访问失效 + 延迟报错**：访问所有者或父引用时，收集被访问叶子上的 $J$，所有 $W$ 与之相交的引用叶子即刻
-   变为 `Empty(cause)`；当后续程序尝试使用该失效引用时报错。
+3. **访问失效 + 延迟报错**：访问所有者或父引用时，收集被访问叶子上的 $J$，所有 $W$ 与之相交的引用叶子即刻变为 `Empty(cause)`；当后续程序尝试使用该失效引用时报错。
 4. **合流与循环**：
-   - 分支合流使用一个 Fresh 的 Boolean 选择器 `ite(choice, ...)` 合并所有 $\text{slots}$ 与 $\phi$，完整保留不同变量之间、
-     $\text{slots}$ 状态与路径条件之间的相关性。
+   - 分支合流使用一个 Fresh 的 Boolean 选择器 `ite(choice, ...)` 合并所有 $\text{slots}$ 与 $\phi$，完整保留不同变量之间、$\text{slots}$ 状态与路径条件之间的相关性。
    - 循环开头构造有限候选谓词集合，对入口和回边反复过滤以求取归纳不动点，并支持可选的显式 `LoopInvariant`。
 
 > 完整机制（借用/回收/清理 $W$ 规则、分步状态推演、循环候选与已知语义边界）请参阅 [核心设计详解](docs/design.md)。
@@ -123,8 +114,7 @@ fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> vo
 
 ## Validation and Evaluation
 
-我们在 `experiments/` 中实现了一套完全独立于静态分析器的具体执行解释器（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈）。
-每个程序在给定输入下按配套的外部实现各运行一次。113 个程序合计 381 次具体执行。
+我们在 `experiments/` 中实现了一套完全独立于静态分析器的具体执行解释器（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈）。每个程序在给定输入下按配套的外部实现各运行一次。113 个程序合计 381 次具体执行。
 
 | 实验组 | 程序数 | 具体执行组合数 | $\Gamma$ 接受且执行触发 `Violation` 的组合数 |
 |---|---:|---:|---:|
