@@ -96,12 +96,13 @@ fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> vo
 1. **符号状态 $\Gamma = (\text{slots}, \phi)$**：每个可达 CFG 程序点维护一份从变量（以及临时表达式）到权限树的映射 `slots`，以及它们共享的路径约束公式 `phi`。
 2. **类型导向的递归 SMT 权限树**：
    ```text
-   Slot(int)       = Empty(cause) | Ready(value, W) | Lent(J, W)
+   Slot(int)       = Empty(cause) | Ready(value, W, p) | Lent(J, W, p, q)
    Slot(pair<A,B>) = Empty(cause) | Pair(Slot(A), Slot(B))
    Slot(array<A>)  = Empty(cause) | Arr(length, header, Array(Int, Slot(A)))
    ```
    - $J$（借用者集合）：记录在父节点/所有者叶子上，表示“当前是哪些 loan 对应我的借用”。
    - $W$（依赖集合）：记录在引用叶子上，表示“我这个引用依赖哪些 loan（含祖先与本次借用）”。
+   - **预言变量（prophecy variable）**。引用结束时归还最终值 $p$。再借出时保留 $p$，用新的 $q$ 表示子引用将归还的值。回收权限后，父节点可以用 $q$ 推理分支、数组下标和函数后件。
    - 数组使用 SMT `Array(Int, Slot(A))` 建模，**SMT sort 数量仅由类型深度决定，与数组长度无关**。
 3. **访问失效 + 延迟报错**：访问所有者或父引用时，收集被访问叶子上的 $J$，所有 $W$ 与之相交的引用叶子即刻变为 `Empty(cause)`；当后续程序尝试使用该失效引用时报错。
 4. **合流与循环**：
@@ -114,14 +115,14 @@ fn main(input: own int[4], i: own int ~ Ready(i0), j: own int ~ Ready(j0)) -> vo
 
 ## Validation and Evaluation
 
-我们在 `experiments/` 中实现了一套完全独立于静态分析器的具体执行解释器（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈）。每个程序在给定输入下按配套的外部实现各运行一次。113 个程序合计 381 次具体执行。
+我们在 `experiments/` 中实现了一套完全独立于静态分析器的具体执行解释器（为每次动态借用分配唯一 tag，在每个内存单元维护引用栈）。每个程序在给定输入下按配套的外部实现各运行一次。117 个程序合计 389 次具体执行。
 
 | 实验组 | 程序数 | 具体执行组合数 | $\Gamma$ 接受且执行触发 `Violation` 的组合数 |
 |---|---:|---:|---:|
-| 核心 `int` / `pair` | 70 | 137 | **0** |
-| 数组 `array` | 24 | 153 | **0** |
+| 核心 `int` / `pair` | 72 | 141 | **0** |
+| 数组 `array` | 26 | 157 | **0** |
 | 外部函数 `extern` | 19 | 91 | **0** |
-| **合计** | **113** | **381** | **0** |
+| **合计** | **117** | **389** | **0** |
 
 `Violation` 表示具体解释器在被测程序中发现借用、移动、权限、类型、返回生命周期或函数契约错误。
 
@@ -144,7 +145,7 @@ python -m venv .venv
 
 ### 运行内置 demo
 
-使用 `demo` 模块运行单个示例，加上 `--show-code` 可以同时打印程序的可读表面语法，加上 `--list` 查看全部 15 个内置用例：
+使用 `demo` 模块运行单个示例，加上 `--show-code` 可以同时打印程序的可读表面语法，加上 `--list` 查看全部 17 个内置用例。
 
 ```powershell
 # 查看全部内置示例
@@ -152,6 +153,8 @@ python -m venv .venv
 
 # 查看代码并运行 refined 检查器（默认引擎）
 .\.venv\Scripts\python.exe -m demo branch --show-code
+.\.venv\Scripts\python.exe -m demo prophecy --show-code
+.\.venv\Scripts\python.exe -m demo prophecy-conflict --show-code
 .\.venv\Scripts\python.exe -m demo array --show-code
 .\.venv\Scripts\python.exe -m demo equal-index --show-code
 .\.venv\Scripts\python.exe -m demo reborrow-snapshot --show-code
@@ -170,7 +173,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m doctest frontend/lab_ast.py
 
-# 全套 113 个程序 × 具体执行 Oracle 对照实验
+# 全套 117 个程序 × 具体执行 Oracle 对照实验
 .\.venv\Scripts\python.exe -m experiments.borrow_check
 .\.venv\Scripts\python.exe -m experiments.borrow_check --group array
 .\.venv\Scripts\python.exe -m experiments.borrow_check --case extern-choose-write-0
@@ -180,6 +183,7 @@ python -m venv .venv
 
 ```python
 from demo import affine
+from frontend.lab_ast import Compare, Var
 from state_analysis import analyze
 
 result = analyze(affine())
@@ -188,6 +192,8 @@ assert result.accepted
 assert result.slot_at(point, "x").status == "dagger"   # Lent / †int
 assert result.slot_at(point, "x").blocked_by == {"L0"} # 父叶上的直接借用者 J
 assert result.loans_at(point, "s") == {"L0"}           # 引用叶上的依赖集 W
+end = result.point_at("return", "exit_value")
+assert result.proves_at(end, Compare("==", Var("y"), 6))  # *s = 6 后移动 x 得到 y
 ```
 
 ---

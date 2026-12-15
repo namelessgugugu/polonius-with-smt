@@ -3,7 +3,7 @@
 import unittest
 
 import z3
-from state_analysis.logical_tree import NO_LOANS, S as Cell, lent_by, watches
+from state_analysis.logical_tree import NO_LOANS, S as Cell, lent_by, owned, recover, resolve, watches
 
 
 MISSING = Cell.empty(0)
@@ -98,7 +98,7 @@ class LogicalSlotTests(unittest.TestCase):
         original = CellArray.arr(n, True, cells)
         caller_after, temporary, parameter = z3.Consts("after_take take_tmp parameter", CellArray)
         result = z3.Const("result", Cell)
-        pre = [in_bounds(i, n), cells[i] == Cell.ready(old_value, NO_LOANS),
+        pre = [in_bounds(i, n), cells[i] == owned(old_value),
                move_to_temporary(CellArray, original, caller_after, temporary)]
         self.assert_entails(pre, matches_ready_at(temporary, i))
         handoff = deliver_index(temporary, i, parameter, header=True)
@@ -109,7 +109,7 @@ class LogicalSlotTests(unittest.TestCase):
 
     def test_two_formals_cannot_move_the_same_binding_even_for_disjoint_requirements(self):
         n, i, j = z3.Ints("n i j")
-        actual = CellArray.arr(n, True, z3.K(z3.IntSort(), Cell.ready(4, NO_LOANS)))
+        actual = CellArray.arr(n, True, z3.K(z3.IntSort(), owned(4)))
         after_first, first, after_second, second = z3.Consts("after_first first after_second second", CellArray)
         pre = [in_bounds(i, n), in_bounds(j, n), i != j]
         self.assert_entails(pre, z3.And(matches_ready_at(actual, i), matches_ready_at(actual, j)))
@@ -119,7 +119,7 @@ class LogicalSlotTests(unittest.TestCase):
     def test_delivery_checks_the_current_argument_temporary_after_later_accesses(self):
         n, i, j = z3.Ints("n i later_hit")
         origin = singleton(1)
-        cells = z3.Store(z3.K(z3.IntSort(), MISSING), i, Cell.ready(7, origin))
+        cells = z3.Store(z3.K(z3.IntSort(), MISSING), i, Cell.ready(7, origin, 0))
         actual = CellArray.arr(n, False, cells)
         caller_after, temporary, delivered = z3.Consts("late_after late_tmp late_parameter", CellArray)
         base = [in_bounds(i, n), in_bounds(j, n), move_to_temporary(CellArray, actual, caller_after, temporary)]
@@ -129,15 +129,15 @@ class LogicalSlotTests(unittest.TestCase):
 
     def test_empty_demand_identifies_inputs_with_different_right_nodes(self):
         right = z3.Const("actual_right", Cell)
-        left = Cell.ready(3, NO_LOANS)
+        left = owned(3)
         delivered, from_empty = z3.Consts("delivered from_empty", IntPair)
         actual = IntPair.pair(left, right)
         # Supply is possible for every right node, including Ready, Lent, and Empty.
         self.assert_entails([], deliver_left(actual, IntPair.pair(left, MISSING)))
         handoff = [deliver_left(actual, delivered), deliver_left(IntPair.pair(left, MISSING), from_empty)]
         self.assert_entails(handoff, z3.And(delivered == from_empty, IntPair.right(delivered) == MISSING))
-        self.assert_possible(*handoff, right == Cell.ready(23, NO_LOANS))
-        self.assert_possible(*handoff, right == Cell.ready(99, NO_LOANS))
+        self.assert_possible(*handoff, right == owned(23))
+        self.assert_possible(*handoff, right == owned(99))
         self.assert_entails([], z3.Not(deliver_left(IntPair.pair(MISSING, right), delivered)))
 
     def test_a_satisfiable_precondition_does_not_establish_callability(self):
@@ -157,7 +157,7 @@ class LogicalSlotTests(unittest.TestCase):
         actual = CellArray.arr(n, True, cells)
         after_move, temporary, parameter = z3.Consts("ref_after ref_tmp ref_parameter", CellArray)
         base = [in_bounds(i, n), in_bounds(j, n), i != j,
-                cells[i] == Cell.ready(7, origin_i), cells[j] == Cell.ready(23, origin_j),
+                cells[i] == Cell.ready(7, origin_i, 0), cells[j] == Cell.ready(23, origin_j, 0),
                 move_to_temporary(CellArray, actual, after_move, temporary),
                 deliver_index(temporary, i, parameter, header=False)]
         self.assert_entails(base, z3.And(after_move == CellArray.empty, has_ref_write_permission(actual, j),
@@ -172,14 +172,14 @@ class LogicalSlotTests(unittest.TestCase):
     def test_result_weakening_publishes_only_declared_values_and_sources(self):
         x, y = z3.Ints("in_x out_y")
         retained, hidden = singleton(1), singleton(2)
-        local = IntPair.pair(Cell.ready(y, retained), Cell.ready(99, hidden))
+        local = IntPair.pair(Cell.ready(y, retained, 0), Cell.ready(99, hidden, 0))
         public = z3.Const("public_result", IntPair)
         self.assert_entails([x == 7, y == x + 1, deliver_left(local, public)],
-                            z3.And(IntPair.left(public) == Cell.ready(8, retained), IntPair.right(public) == MISSING))
+                            z3.And(IntPair.left(public) == Cell.ready(8, retained, 0), IntPair.right(public) == MISSING))
 
     def test_whole_move_element_move_and_zero_length_have_distinct_container_states(self):
         i = z3.Int("i")
-        original = CellArray.arr(1, True, z3.K(z3.IntSort(), Cell.ready(5, NO_LOANS)))
+        original = CellArray.arr(1, True, z3.K(z3.IntSort(), owned(5)))
         residual = replace_element(CellArray, original, 0, MISSING)
         self.assert_entails([], z3.And(CellArray.owns_header(residual), can_address_element(CellArray, residual, 0),
                                        z3.Not(can_address_element(CellArray, CellArray.empty, 0))))
@@ -192,22 +192,22 @@ class LogicalSlotTests(unittest.TestCase):
         cells = z3.Array("caller_cells", z3.IntSort(), Cell)
         original = CellArray.arr(n, True, cells)
         caller_after, temporary, received = z3.Consts("fill_after fill_tmp fill_parameter", CellArray)
-        returned = replace_element(CellArray, received, j, Cell.ready(7, NO_LOANS))
+        returned = replace_element(CellArray, received, j, owned(7))
         pre = [in_bounds(i, n), in_bounds(j, n), i != j,
-               cells[i] == Cell.ready(3, NO_LOANS), cells[j] == Cell.ready(23, NO_LOANS),
+               cells[i] == owned(3), cells[j] == owned(23),
                move_to_temporary(CellArray, original, caller_after, temporary), deliver_index(temporary, i, received, header=True)]
         # An output contract requiring i and j can expose the newly initialized j.
         output = z3.Store(z3.Store(z3.K(z3.IntSort(), MISSING), i, CellArray.cells(returned)[i]),
                           j, CellArray.cells(returned)[j])
         self.assert_entails(pre, z3.And(Cell.is_empty(CellArray.cells(received)[j]), can_address_element(CellArray, received, j),
-                                        output[i] == Cell.ready(3, NO_LOANS), output[j] == Cell.ready(7, NO_LOANS),
+                                        output[i] == owned(3), output[j] == owned(7),
                                         caller_after == CellArray.empty))
 
     def test_whole_owner_move_revokes_a_loan_to_an_unmentioned_element(self):
         n, i, j, h = z3.Ints("n i j h")
-        reference = Cell.ready(23, singleton(1))
-        untouched = z3.K(z3.IntSort(), Cell.ready(3, NO_LOANS))
-        cells = z3.Store(untouched, j, Cell.lent(singleton(1), NO_LOANS))
+        reference = Cell.ready(23, singleton(1), 0)
+        untouched = z3.K(z3.IntSort(), owned(3))
+        cells = z3.Store(untouched, j, Cell.lent(singleton(1), NO_LOANS, 0, 0))
         def after_moving(tree):
             hit = z3.Exists(h, z3.And(in_bounds(h, n), lent_by(tree[h], 1)))
             return z3.If(z3.And(hit, z3.IsMember(1, watches(reference))), MISSING, reference)
@@ -218,22 +218,22 @@ class LogicalSlotTests(unittest.TestCase):
     def test_partial_pair_reborrow_keeps_the_sibling_value_and_permission_in_the_parent(self):
         x, y = z3.Ints("left_value right_value")
         left_origin = right_origin = singleton(1)
-        parent = IntPair.pair(Cell.ready(x, left_origin), Cell.ready(y, right_origin))
+        parent = IntPair.pair(Cell.ready(x, left_origin, 0), Cell.ready(y, right_origin, 0))
         direct_after, direct_tmp, direct = z3.Consts("direct_after direct_tmp direct_parameter", IntPair)
         direct_call = [move_to_temporary(IntPair, parent, direct_after, direct_tmp), deliver_left(direct_tmp, direct)]
         self.assert_entails(direct_call, z3.And(IntPair.is_empty(direct_after), IntPair.right(direct) == MISSING))
 
         # One new loan is recorded on the left lender leaf and inherited by the child.
         left = IntPair.left(parent)
-        parent_lent = IntPair.pair(Cell.lent(singleton(2), Cell.watches(left)), IntPair.right(parent))
-        child_left = Cell.ready(Cell.value(left), z3.SetAdd(Cell.watches(left), 2))
+        parent_lent = IntPair.pair(Cell.lent(singleton(2), Cell.watches(left), 0, 0), IntPair.right(parent))
+        child_left = Cell.ready(Cell.value(left), z3.SetAdd(Cell.watches(left), 2), 0)
         child = IntPair.pair(child_left, MISSING)
         child_after, child_tmp, formal = z3.Consts("child_after child_tmp child_formal", IntPair)
         child_call = [move_to_temporary(IntPair, child, child_after, child_tmp), deliver_left(child_tmp, formal)]
         child_w = watches(IntPair.left(formal))
         self.assert_entails(child_call, z3.And(IntPair.is_empty(child_after), IntPair.right(formal) == MISSING,
-                                               IntPair.right(parent_lent) == Cell.ready(y, right_origin),
-                                               IntPair.left(parent_lent) == Cell.lent(singleton(2), left_origin),
+                                               IntPair.right(parent_lent) == Cell.ready(y, right_origin, 0),
+                                               IntPair.left(parent_lent) == Cell.lent(singleton(2), left_origin, 0, 0),
                                                IntPair.left(formal) == child_left,
                                                child_w == z3.SetAdd(singleton(1), 2),
                                                z3.Not(lent_by(IntPair.right(parent_lent), 2))))
@@ -241,8 +241,8 @@ class LogicalSlotTests(unittest.TestCase):
     def test_passing_an_element_reference_moves_the_handle(self):
         n, i, j = z3.Ints("n i j")
         cells = z3.Array("owner_before_borrow", z3.IntSort(), Cell)
-        owner = replace_element(CellArray, CellArray.arr(n, True, cells), i, Cell.lent(singleton(1), NO_LOANS))
-        handle = Cell.ready(Cell.value(cells[i]), singleton(1))
+        owner = replace_element(CellArray, CellArray.arr(n, True, cells), i, Cell.lent(singleton(1), NO_LOANS, 0, 0))
+        handle = Cell.ready(Cell.value(cells[i]), singleton(1), 0)
         caller_handle, parameter = z3.Consts("caller_handle passed_handle", Cell)
         pre = [in_bounds(i, n), in_bounds(j, n), i != j, Cell.is_ready(cells[i]), Cell.is_ready(cells[j]),
                move_to_temporary(Cell, handle, caller_handle, parameter)]
@@ -252,20 +252,20 @@ class LogicalSlotTests(unittest.TestCase):
     def test_partial_reference_cannot_initialize_a_missing_leaf(self):
         n, i, j = z3.Ints("n i j")
         origin = singleton(1)
-        cells = z3.Store(z3.K(z3.IntSort(), MISSING), i, Cell.ready(5, origin))
+        cells = z3.Store(z3.K(z3.IntSort(), MISSING), i, Cell.ready(5, origin, 0))
         view = CellArray.arr(n, False, cells)
         pre = [in_bounds(i, n), in_bounds(j, n), i != j]
         self.assert_entails(pre, z3.And(has_ref_write_permission(view, i), can_address_element(CellArray, view, j),
                                         z3.Not(has_ref_write_permission(view, j))))
-        lent = replace_element(CellArray, view, i, Cell.lent(singleton(2), origin))
+        lent = replace_element(CellArray, view, i, Cell.lent(singleton(2), origin, 0, 0))
         self.assert_entails(pre, has_ref_write_permission(lent, i))
         # Even when [i] covers every element, this view cannot replace the original array header.
         self.assert_entails([n == 1, i == 0], z3.And(has_ref_write_permission(view, 0), z3.Not(CellArray.owns_header(view))))
 
     def test_owned_refill_requires_the_missing_subarray_to_be_replaced_first(self):
         n, i = z3.Ints("n i")
-        partial = Pair.pair(Cell.ready(3, NO_LOANS), CellArray.empty)
-        replacement = CellArray.arr(n, True, z3.K(z3.IntSort(), Cell.ready(4, NO_LOANS)))
+        partial = Pair.pair(owned(3), CellArray.empty)
+        replacement = CellArray.arr(n, True, z3.K(z3.IntSort(), owned(4)))
         repaired = Pair.pair(Pair.left(partial), replacement)
         self.assert_entails([in_bounds(i, n)], z3.And(Pair.is_pair(partial),
                                                      z3.Not(can_address_element(CellArray, Pair.right(partial), i)),
@@ -299,10 +299,10 @@ class LogicalSlotTests(unittest.TestCase):
 
     def test_lender_cells_capture_the_index_and_invalidation_survives_reissue(self):
         old_i, new_i, written = z3.Ints("old_i new_i written")
-        ready = z3.K(z3.IntSort(), Cell.ready(9, NO_LOANS))
-        lent = Cell.lent(singleton(1), NO_LOANS)
+        ready = z3.K(z3.IntSort(), owned(9))
+        lent = Cell.lent(singleton(1), NO_LOANS, 0, 0)
         first = z3.Store(ready, old_i, lent)
-        original = Cell.ready(9, singleton(1))
+        original = Cell.ready(9, singleton(1), 0)
 
         def write(tree, reference, index):
             hit = z3.And(lent_by(tree[index], 1), z3.IsMember(1, watches(reference)))
@@ -316,13 +316,15 @@ class LogicalSlotTests(unittest.TestCase):
         concurrent = z3.Store(first, new_i, lent)
         self.assert_entails([new_i != old_i], write(concurrent, original, new_i) == MISSING)
 
-    def test_reclaiming_a_lent_location_gives_a_fresh_value(self):
-        before, fresh = z3.Ints("before fresh")
-        owner = Cell.ready(before, NO_LOANS)
-        lent = Cell.lent(singleton(1), Cell.watches(owner))
-        recovered = Cell.ready(fresh, Cell.saved(lent))
-        self.assert_entails([], z3.And(z3.Not(Cell.is_ready(lent)), Cell.is_ready(recovered)))
-        self.assert_possible(before == 3, Cell.value(recovered) != 3)
+    def test_reclamation_uses_the_returned_value_only_when_resolved(self):
+        final, child, written = z3.Ints("final child written")
+        suspended = Cell.lent(singleton(2), singleton(1), final, child)
+        handle = Cell.ready(written, singleton(2), child)
+        recovered = recover(suspended)
+        self.assert_possible(Cell.value(recovered) != written)
+        self.assert_entails([resolve(handle)], recovered == Cell.ready(written, singleton(1), final))
+        self.assert_possible(resolve(handle), final != written)
+        self.assert_entails([resolve(suspended), resolve(handle)], final == written)
 
     def test_prefix_loop_invariant_is_inductive_for_symbolic_length(self):
         n, p, h = z3.Ints("n p h")

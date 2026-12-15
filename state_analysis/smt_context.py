@@ -13,7 +13,7 @@ from frontend.control_flow import Diagnostic, Environment
 
 from . import logical_tree as lt
 from . import refined_ir as ir
-from .logical_tree import INT, NO_LOANS, S, Capture, both, ite, simp, sort
+from .logical_tree import INT, S, Capture, both, ite, simp, sort
 
 
 @dataclass
@@ -113,7 +113,7 @@ class StateQueries:
     def inspect(self, gamma: Gamma, expr: a.Term | a.Compare, bindings: Environment):
         """Pure observation for predicates and queries; selector results require constructor guards."""
         if type(expr) is int:
-            return INT, S.ready(expr, NO_LOANS), z.BoolVal(True)
+            return INT, lt.owned(expr), z.BoolVal(True)
         if isinstance(expr, (a.Var, a.Deref)):
             var = expr.place if isinstance(expr, a.Deref) else expr
             if not isinstance(var, a.Var) or var.name not in bindings:
@@ -135,7 +135,7 @@ class StateQueries:
                     base = base.place
                 if isinstance(bindings[base.name].mode, a.MutRef):
                     ok = both(ok, z.Not(S.is_empty(s.header(term))))
-                return INT, S.ready(s.length(term), NO_LOANS), ok
+                return INT, lt.owned(s.length(term)), ok
             if isinstance(expr, a.Field):
                 child_type, child_term = lt.children(data, term)[expr.index]
                 return child_type, child_term, ok
@@ -161,7 +161,7 @@ class StateQueries:
         val = lt.pure(op, names)
         if isinstance(expr, a.Compare):
             return val.value, val.defined
-        return INT, S.ready(val.value, NO_LOANS), val.defined
+        return INT, lt.owned(val.value), val.defined
 
 
 class SmtContext:
@@ -268,8 +268,20 @@ class SmtContext:
     ) -> tuple[z.ExprRef, dict[str, Capture]]:
         """Weaken ``term`` to satisfy permission ``need``, recording blame if any leaf is missing."""
         tree, ok, caps = lt.weaken(data, term, need, names)
+        self.check_grant(gamma, data, tree, ok, detail)
+        return tree, caps
+
+    def check_grant(
+        self,
+        gamma: Gamma,
+        data: a.DataType,
+        tree: z.ExprRef,
+        ok: z.BoolRef,
+        detail: str,
+    ) -> None:
+        """Discharge the availability obligation for a previously selected view."""
         if self.proves(gamma.phi, ok):
-            return tree, caps
+            return
         # Only a missing part of the requested view can explain this failure.
         cause = ite(sort(data).is_empty(tree), sort(data).cause(tree), z.IntVal(0))
         if data != INT:
@@ -279,7 +291,6 @@ class SmtContext:
                     cause = z.IntVal(loan_id)
                     break
         self.require(gamma, ok, detail, cause=cause)
-        return tree, caps
 
     def contract(
         self,

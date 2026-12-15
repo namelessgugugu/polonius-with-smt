@@ -64,8 +64,11 @@ def _sort(layout):
     d = z.Datatype(f"GammaSlot{next(_ids)}")
     d.declare("empty", ("cause", I))  # cause is diagnostic only; zero denotes a move/undelivered slot.
     if layout[0] == "int":
-        d.declare("ready", ("value", I), ("watches", LOANS))
-        d.declare("lent", ("borrowers", LOANS), ("saved", LOANS))
+        # A reference owes its lender a final value, even while reborrowed.
+        # The second prophecy in Lent is what its own borrower will return.
+        d.declare("ready", ("value", I), ("watches", LOANS), ("prophecy", I))
+        d.declare("lent", ("borrowers", LOANS), ("saved", LOANS),
+                  ("saved_prophecy", I), ("returned", I))
     elif layout[0] == "pair":
         d.declare("pair", ("left", _sort(layout[1])), ("right", _sort(layout[2])))
     else:
@@ -80,8 +83,28 @@ def empty(data, cause=0):
     return sort(data).empty(cause)
 
 
+def owned(value):
+    """An owned integer has no lender. Its unused prophecy is never resolved."""
+    return S.ready(value, NO_LOANS, 0)
+
+
 def watches(t):
     return ite(S.is_ready(t), S.watches(t), ite(S.is_lent(t), S.saved(t), NO_LOANS))
+
+
+def prophecy(t):
+    """Final value owed to the parent of this present leaf."""
+    return ite(S.is_ready(t), S.prophecy(t), S.saved_prophecy(t))
+
+
+def recover(t):
+    """Take the child's final value, retaining the parent's own obligation."""
+    return S.ready(S.returned(t), S.saved(t), S.saved_prophecy(t))
+
+
+def resolve(t):
+    """End a present reference or forward its obligation to a live descendant."""
+    return prophecy(t) == ite(S.is_ready(t), S.value(t), S.returned(t))
 
 
 def lent_by(t, loan):
@@ -97,8 +120,8 @@ def without_watches(t, loans):
     w = watches(t)
     for loan in loans:
         w = z.SetDel(w, loan)
-    return ite(S.is_ready(t), S.ready(S.value(t), w),
-               ite(S.is_lent(t), S.lent(S.borrowers(t), w), t))
+    return ite(S.is_ready(t), S.ready(S.value(t), w, S.prophecy(t)),
+               ite(S.is_lent(t), S.lent(S.borrowers(t), w, S.saved_prophecy(t), S.returned(t)), t))
 
 
 def loan_set(ids):
@@ -113,11 +136,11 @@ def children(data, t):
     return ((data.first, simp(s.left(t))), (data.second, simp(s.right(t))))
 
 
-def fresh_int(coords=(), binders=None):
+def fresh_int(coords=(), binders=None, *, name="value"):
     value_sort = I
     for _ in coords:
         value_sort = z.ArraySort(I, value_sort)
-    value = z.FreshConst(value_sort, "value")
+    value = z.FreshConst(value_sort, name)
     if binders is not None:
         binders.append(value)
     for h in coords:
@@ -126,13 +149,18 @@ def fresh_int(coords=(), binders=None):
 
 
 def full(data, loans=NO_LOANS, coords=()):
+    def ready(value):
+        if loans.eq(NO_LOANS):
+            return owned(value)
+        return S.ready(value, loans, fresh_int(coords, name="prophecy"))
+
     s = sort(data)
     if isinstance(data, a.IntType):
-        return s.ready(fresh_int(coords), loans)
+        return ready(fresh_int(coords))
     if isinstance(data, a.Pair):
         return s.pair(full(data.first, loans, coords), full(data.second, loans, coords))
     h = index()
-    return s.arr(data.length, S.ready(0, loans), z.Lambda(h, full(data.element, loans, (*coords, h))))
+    return s.arr(data.length, ready(0), z.Lambda(h, full(data.element, loans, (*coords, h))))
 
 
 def walk(data, t, leaf, coords=()):

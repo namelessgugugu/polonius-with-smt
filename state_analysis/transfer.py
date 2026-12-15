@@ -115,16 +115,25 @@ class Transfer(SmtContext):
             if not z.is_false(hit):
                 hits[loan_id] = hit
         if hits:
+            def resolve_hit(leaf):
+                w = watches(leaf)
+                revoked = either(*(both(hit, z.IsMember(k, w)) for k, hit in hits.items()))
+                return z.Implies(revoked, lt.resolve(leaf))
+
             for key, value in gamma.slots.items():
                 if isinstance(self.ir.modes[key], a.MutRef):
-                    gamma.slots[key] = self.invalidate(self.data(key), value, hits)
+                    # Resolve before erasing the handle. every guards empty subtrees
+                    # and binds array indices, including for conditional revocations.
+                    data = self.data(key)
+                    gamma.phi = both(gamma.phi, lt.every(data, value, resolve_hit))
+                    gamma.slots[key] = self.invalidate(data, value, hits)
         return hits
 
     def reclaim(self, root: str, data: a.DataType, term: z.ExprRef) -> z.ExprRef:
-        """Restore Lent leaves on an accessed parent to Ready with fresh unknown values."""
+        """Recover the value promised at issuance, possibly still unconstrained."""
         if root not in self.direct_loans:
             return term
-        return lt.walk(data, term, lambda v, cs: ite(S.is_lent(v), S.ready(lt.fresh_int(cs), S.saved(v)), v))
+        return lt.walk(data, term, lambda v, _: ite(S.is_lent(v), lt.recover(v), v))
 
     def release(self, gamma: Gamma) -> None:
         """Restore a Lent leaf once no live reference leaf in Γ still watches its loan IDs."""
@@ -142,12 +151,11 @@ class Transfer(SmtContext):
                 if not z.is_false(held):
                     live[loan_id] = held
 
-            def restore(leaf: z.ExprRef, coords: tuple[z.ArithRef, ...]) -> z.ExprRef:
+            def restore(leaf: z.ExprRef, _) -> z.ExprRef:
                 if z.is_false(simp(S.is_lent(leaf))):
                     return leaf
                 blocked = either(*(both(z.IsMember(k, S.borrowers(leaf)), held) for k, held in live.items()))
-                recovered = S.ready(lt.fresh_int(coords), S.saved(leaf))
-                return ite(both(S.is_lent(leaf), z.Not(blocked)), recovered, leaf)
+                return ite(both(S.is_lent(leaf), z.Not(blocked)), lt.recover(leaf), leaf)
 
             gamma.slots[key] = lt.walk(data, term, restore)
 
@@ -182,15 +190,14 @@ class Transfer(SmtContext):
         """Issue loan ``op.loan`` on the selected subtree of ``op.place`` into ``op.target``."""
         loc = self.location(gamma, op.place)
         names = {k: Capture(self.scalar(gamma, v), z.BoolVal(True)) for k, v in op.names.items()}
-        tree, _ = self.grant(
-            gamma,
-            loc.data,
-            self.reclaim(loc.root, loc.data, loc.term),
-            op.need,
-            names,
-            f"borrow of {self.place_name(op.place)} needs unavailable permissions",
-        )
+        # A selected field can supply the index for another part of the view.
+        # Compute the mask symbolically, then resolve prior borrows of those
+        # fields before proving availability (including bounds on that index).
+        source = self.reclaim(loc.root, loc.data, loc.term)
+        tree, ok, _ = lt.weaken(loc.data, source, op.need, names)
         hits = self.touch(gamma, loc.root, loc.data, loc.term, None if isinstance(op.need, a.Full) else tree)
+        self.check_grant(gamma, loc.data, tree, ok,
+                         f"borrow of {self.place_name(op.place)} needs unavailable permissions")
         parent_is_ref = isinstance(self.ir.modes[loc.root], a.MutRef)
         if hits and parent_is_ref:
             # A reused ID can revoke a sibling or this handle itself. Keep the same captured values
@@ -210,18 +217,26 @@ class Transfer(SmtContext):
         def inherited(leaf: z.ExprRef) -> z.ExprRef:
             return watches(leaf) if parent_is_ref else NO_LOANS
 
-        def add_watch(leaf: z.ExprRef, _) -> z.ExprRef:
-            return ite(S.is_ready(leaf), S.ready(S.value(leaf), z.SetAdd(inherited(leaf), loan_id)), leaf)
+        def borrow(leaf: z.ExprRef, coords) -> z.ExprRef:
+            final = lt.fresh_int(coords, name="prophecy")
+            child = S.ready(S.value(leaf), z.SetAdd(inherited(leaf), loan_id), final)
+            return ite(S.is_ready(leaf), child, leaf)
 
-        loc.put(gamma, lt.update_selected(loc.data, loc.term, tree, lambda v, _: S.lent(direct, inherited(v))))
-        gamma.slots[op.target] = lt.walk(loc.data, tree, add_watch)
+        def suspend(parent, child):
+            return S.lent(direct, inherited(parent), lt.prophecy(parent), S.prophecy(child))
+
+        # Allocate once per leaf, not per loan ID. The two sides share exactly
+        # the same prophecy even for a symbolic index or a repeated borrow site.
+        borrowed = lt.walk(loc.data, tree, borrow)
+        loc.put(gamma, lt.update_selected(loc.data, loc.term, borrowed, suspend))
+        gamma.slots[op.target] = borrowed
         return bool(hits)
 
     def write(self, gamma: Gamma, op: ir.Write) -> bool:
         """Assign or initialize ``op.place`` with ``op.value``, revoking conflicting loans."""
         loc = self.location(gamma, op.place)
         src = (self.get(gamma, op.value.name) if isinstance(op.value, a.Var)
-               else S.ready(self.scalar(gamma, op.value), NO_LOANS))
+               else lt.owned(self.scalar(gamma, op.value)))
         through_ref = isinstance(self.ir.modes[loc.root], a.MutRef) and not isinstance(op.place, a.Var)
         hits: dict[int, z.BoolRef] = {}
         if not op.define and (through_ref or isinstance(self.ir.modes[loc.root], a.Own)):
@@ -238,7 +253,8 @@ class Transfer(SmtContext):
                 f"write through unavailable {self.place_name(op.place)}",
             )
             self.grant(gamma, loc.data, src, a.Full(), {}, "write through a reference needs a complete replacement")
-            src = lt.update_selected(loc.data, old, src, lambda v, new: S.ready(S.value(new), watches(v)))
+            src = lt.update_selected(loc.data, old, src,
+                                     lambda v, new: S.ready(S.value(new), watches(v), S.prophecy(v)))
         loc.put(gamma, src)
         if isinstance(op.value, a.Var):
             gamma.slots.pop(op.value.name, None)
@@ -277,7 +293,10 @@ class Transfer(SmtContext):
                         typ, term = lt.children(typ, term)[step]
                 # The callee may change a value which controls the *result's* own Node demand.
                 # Pick post-call values before selecting that view; keep the pre-call snapshots in names.
-                post = lt.walk(data, term, lambda v, cs: ite(S.is_ready(v), S.ready(lt.fresh_int(cs, binders), watches(v)), v))
+                # Only the returned subobject carries its obligation back. The
+                # extern may mutate any delivered cell, so its current value is fresh.
+                post = lt.walk(data, term, lambda v, cs: ite(
+                    S.is_ready(v), S.ready(lt.fresh_int(cs, binders), watches(v), S.prophecy(v)), v))
                 view, valid, _ = lt.weaken(data, post, result.need, names)
                 valid = both(ok, valid)
                 alternatives.append((view, valid))
@@ -307,6 +326,8 @@ class Transfer(SmtContext):
             )
             names.update(caps)
             actuals.append(term)
+            # This is a handoff, not a local drop. Unreturned final values
+            # remain unconstrained rather than equalling pre-call snapshots.
             gamma.slots.pop(key, None)
         self.contract(gamma, op.sig.requires, names)
         if op.target is not None:
@@ -327,7 +348,7 @@ class Transfer(SmtContext):
             assert mode is not None
             data = mode.data
             raw = (self.get(gamma, op.value.name) if isinstance(op.value, a.Var)
-                   else S.ready(self.scalar(gamma, op.value), NO_LOANS))
+                   else lt.owned(self.scalar(gamma, op.value)))
             term, caps = self.grant(gamma, data, raw, mode.need, names, "return value cannot supply its demand")
             names.update(caps)
             if isinstance(mode, a.MutRef):
@@ -383,7 +404,7 @@ class Transfer(SmtContext):
                     loc.put(gamma, reclaimed)
                     value = S.value(reclaimed)
                 may_release |= bool(hits)
-                gamma.slots[op.target] = S.ready(simp(value), NO_LOANS)
+                gamma.slots[op.target] = lt.owned(simp(value))
             elif isinstance(op, ir.Take):
                 data, term = self.data(op.source), self.get(gamma, op.source)
                 may_release |= bool(self.touch(gamma, op.source, data, term))
@@ -408,6 +429,7 @@ class Transfer(SmtContext):
             elif isinstance(op, ir.DropSlots):
                 for key in op.slots:
                     if isinstance(self.ir.modes[key], a.MutRef):
+                        gamma.phi = both(gamma.phi, lt.every(self.data(key), self.get(gamma, key), lt.resolve))
                         may_release = True
                     else:
                         may_release |= bool(self.touch(gamma, key, self.data(key), self.get(gamma, key)))

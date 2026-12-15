@@ -24,6 +24,16 @@ def affine() -> Program:
     ))
 
 
+def prophecy(safe: bool = True) -> Program:
+    """Reading the owner ends both loans. Only the value written through s is recovered."""
+    x, r, s = map(Var, ("x", "r", "s"))
+    return Program((), Signature((), (), None), (
+        Let("x", 4, True), Let("r", Borrow(x)), Let("s", Borrow(Deref(r))),
+        Assign(Deref(s), 5 if safe else 3),
+        If(Compare("==", x, 3), (Assign(Deref(r), 9),)),
+    ))
+
+
 def guard(safe: bool = True) -> Program:
     """Path-sensitive branch pruning: conflict arm is unreachable when safe=True."""
     x, r, n = map(Var, ("x", "r", "n"))
@@ -163,6 +173,8 @@ EXAMPLES: dict[str, ExampleSpec] = {
     "array": ExampleSpec(array, "数组下标分离：i < k <= j 同时借出 a[i] 和 a[j]（Naive 拒绝，Γ 接受）"),
     "equal-index": ExampleSpec(lambda: array(False), "数组下标可能相等：i <= k <= j（两者均拒绝）"),
     "affine": ExampleSpec(affine, "仿射引用移动与所有者权限恢复"),
+    "prophecy": ExampleSpec(prophecy, "收回嵌套借用后 x 为 5，排除使用失效引用的分支"),
+    "prophecy-conflict": ExampleSpec(lambda: prophecy(False), "收回嵌套借用后 x 为 3，使用失效引用报错"),
     "guard": ExampleSpec(guard, "值精化剪枝：冲突分支不可达（Naive 拒绝，Γ 接受）"),
     "guard-conflict": ExampleSpec(lambda: guard(False), "值精化反例：冲突分支可达（两者均拒绝）"),
     "reborrow-snapshot": ExampleSpec(reborrow_snapshot, "条件重绑父引用：子引用保持快照来源（Naive 拒绝，Γ 接受）"),

@@ -2,8 +2,8 @@
 
 `polonius-with-smt` 通过三层独立机制验证静态检查器的正确性与基线一致性：
 
-1. **单元测试（`tests/`）**：共 10 个模块、137 个测试方法，覆盖前端 AST、Pretty-Printer、逻辑权限树、循环提示、契约与状态转移；另有 5 个 [AST doctest 示例](../frontend/lab_ast.py)。
-2. **独立具体解释器 Oracle（`experiments/`）**：在 113 个程序、381 组输入与外部函数实现组合上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度。
+1. **单元测试（`tests/`）**：共 11 个模块、152 个测试方法，覆盖前端 AST、Pretty-Printer、逻辑权限树、预言变量、循环提示、契约与状态转移。另有 5 个 [AST doctest 示例](../frontend/lab_ast.py)。
+2. **独立具体解释器 Oracle（`experiments/`）**：在 117 个程序、389 组输入与外部函数实现组合上直接动态执行源 AST，检验 $\Gamma$ 的健全性与精度。
 3. **官方 Rust Polonius CLI 差分测试（[test_baseline.py](../tests/test_baseline.py)）**：在 57 个基线程序上将 Python 版 Naive 求解器与官方 CLI 的六张输出关系表逐元组比对。
 
 ---
@@ -23,16 +23,16 @@
 
 ## Benchmark Results
 
-运行 `python -m experiments.borrow_check` 对 [experiments/cases.py](../experiments/cases.py) 中的全部 113 个程序、381 组（输入 × 外部实现）组合进行评测（默认步数预算为每次执行 128 条语句或循环条件）。
+运行 `python -m experiments.borrow_check` 对 [experiments/cases.py](../experiments/cases.py) 中的全部 117 个程序、389 组（输入 × 外部实现）组合进行评测（默认步数预算为每次执行 128 条语句或循环条件）。
 
 ### $\Gamma$ 与具体执行 Oracle 对照
 
 | 实验组 | $\Gamma$ 判定 | 程序数 | 正常完成 | `Violation` | 下标越界终止 | 输入不满足前件或视图 |
 |---|---|---:|---:|---:|---:|---:|
-| 核心 `int` / `pair` | 接受 | 35 | 68 | **0** | 0 | 0 |
-| 核心 `int` / `pair` | 拒绝 | 35 | 27 | 42 | 0 | 0 |
-| 数组 `array` | 接受 | 11 | 31 | **0** | 30 | 0 |
-| 数组 `array` | 拒绝 | 13 | 43 | 17 | 32 | 0 |
+| 核心 `int` / `pair` | 接受 | 36 | 70 | **0** | 0 | 0 |
+| 核心 `int` / `pair` | 拒绝 | 36 | 28 | 43 | 0 | 0 |
+| 数组 `array` | 接受 | 12 | 33 | **0** | 30 | 0 |
+| 数组 `array` | 拒绝 | 14 | 43 | 19 | 32 | 0 |
 | 外部函数 `extern` | 接受 | 8 | 34 | **0** | 6 | 3 |
 | 外部函数 `extern` | 拒绝 | 11 | 30 | 17 | 0 | 1 |
 
@@ -40,17 +40,30 @@
 
 ### $\Gamma$ 与 Polonius Naive 静态判定对照
 
-在全部 113 个程序中，93 个落在 Polonius Naive 支持的语言子集内，其余 20 个（外部函数契约与嵌套数组）超出 Naive 的表达范围：
+在全部 117 个程序中，97 个落在 Polonius Naive 支持的语言子集内，其余 20 个（外部函数契约与嵌套数组）超出 Naive 的表达范围：
 
 | $\Gamma$ 判定 | Naive 接受 | Naive 拒绝 | 超出 Naive 语言 | 合计 |
 |---|---:|---:|---:|---:|
-| $\Gamma$ 接受 | 35 | **9** | 10 | 54 |
-| $\Gamma$ 拒绝 | 1（`array-header-full`） | 48 | 10 | 59 |
+| $\Gamma$ 接受 | 35 | **11** | 10 | 56 |
+| $\Gamma$ 拒绝 | 1（`array-header-full`） | 50 | 10 | 61 |
+
+### 预言变量的正反例
+
+下表使用同一组新程序，对比改动前的检查器（`2acd10a`）与加入预言变量后的结果。每个程序均有两组输入，Naive 均拒绝。可用 `python -m experiments.borrow_check --case <程序名>` 查看当前检查结果。
+
+| 程序 | 改动前 $\Gamma$ | 当前 $\Gamma$ | 具体执行 |
+|---|---|---|---|
+| `prophecy-guard-unreachable` | 拒绝 | 接受 | 2 次正常完成 |
+| `prophecy-guard-reachable` | 拒绝 | 拒绝 | 1 次正常完成，1 次违规 |
+| `array-prophecy-distinct` | 拒绝 | 接受 | 2 次正常完成 |
+| `array-prophecy-overlap` | 拒绝 | 拒绝 | 2 次违规 |
+
+第一组在两个分支中通过引用分别写入 1 或 2。随后读取所有者会撤销旧引用，只有检查值为 1 的分支可能再次使用它，检查值为 0 的分支不可达。第二组通过引用将下标写成 1 或 0，然后同时使用 `arr[0]` 和 `arr[pos]` 的可变借用。恢复下标的最终值后，检查器可以区分这两笔借用是否冲突。另见 [预言变量回归测试](../tests/test_prophecy.py)。
 
 ### 关键观察
 
-1. **零健全性反例**：在全部 381 组执行中，没有任何被 $\Gamma$ 接受的程序触发 `Violation`；所有组合均在步数预算内完成，配套外部实现均履约。
-2. **精度优于 Naive**：在 Naive 支持的 93 个程序中，有 9 个被 Naive 拒绝但被 $\Gamma$ 安全接受（核心组 1 个即 `snapshot-y`，数组和 extern 组 8 个）；在核心 `int` / `pair` 组的 70 个程序中，Naive 接受的 34 个程序全部被 $\Gamma$ 接受。
+1. **未观察到健全性反例**。389 组执行中，$\Gamma$ 接受的程序对应 176 组，其中 137 组正常完成，36 组因下标越界终止，3 组输入不满足入口条件，均未触发 `Violation`。所有组合均在步数预算内结束，配套外部实现均履约。
+2. **与 Naive 的差异**。在 Naive 支持的 97 个程序中，有 11 个被 Naive 拒绝而被 $\Gamma$ 接受（核心组为 `snapshot-y` 和 `prophecy-guard-unreachable`，数组和 extern 组共 9 个）。在核心 `int` / `pair` 组的 72 个程序中，Naive 接受的 34 个程序全部被 $\Gamma$ 接受。
 3. **数组头权限差异（`array-header-full`）**：唯一“Naive 接受但 $\Gamma$ 拒绝”的扩展组案例——程序借出整个数组后先读 `len(a)` 再读 `len(*r)`。`baseline` 将数组长度编码为常量因而放行；$\Gamma$ 与具体解释器都将 `header` 建模为独立权限，读 `len(a)` 撤销了 `*r` 的数组头权限，两者在第二次 `len(*r)` 时均报错。
 4. **多实现外部函数的非确定性（`extern-choose-write-0`）**：外部函数签名允许返回 `a[0]` 或 `a[1]` 的输入引用；调用方写 `a[0]` 后再使用返回值。同一输入在返回 `a[0]` 的实现上触发借用错误，在返回 `a[1]` 的实现上正常完成，$\Gamma$ 拒绝该调用方；改为写 `a[2]` 后两份实现均正常完成，$\Gamma$ 亦接受。
 

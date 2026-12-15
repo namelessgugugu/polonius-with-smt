@@ -47,13 +47,13 @@
 
   <!-- State: Ready -->
   <rect class="node-ready" x="200" y="78" width="224" height="80" rx="10" />
-  <text class="state-title" x="312" y="111">Ready(v, W)</text>
-  <text class="state-sub" x="312" y="135">就绪可用（值 v，依赖集合 W）</text>
+  <text class="state-title" x="312" y="111">Ready(v, W, p)</text>
+  <text class="state-sub" x="312" y="135">当前值 v，引用结束时 p = v</text>
 
   <!-- State: Lent -->
   <rect class="node-lent" x="676" y="78" width="224" height="80" rx="10" />
-  <text class="state-title" x="788" y="111">Lent(J, W)</text>
-  <text class="state-sub" x="788" y="135">已借出（直接借用者 J，保留 W）</text>
+  <text class="state-title" x="788" y="111">Lent(J, W, p, q)</text>
+  <text class="state-sub" x="788" y="135">保留 p，子引用将归还 q</text>
 
   <!-- State: Empty -->
   <rect class="node-empty" x="438" y="324" width="224" height="80" rx="10" />
@@ -68,7 +68,7 @@
   <!-- Lent -> Ready -->
   <path class="edge-recover" d="M 676 140 Q 550 188 428 140" marker-end="url(#arr-recover)" />
   <text class="lbl-main" x="550" y="196">父访问收回 (reclaim) 或无存活引用持有 J (release)</text>
-  <text class="lbl-sub" x="550" y="213">整数恢复为新鲜未知值</text>
+  <text class="lbl-sub" x="550" y="213">恢复为 Ready(q, W, p)</text>
 
   <!-- Ready -> Empty (inner left diagonal) -->
   <path class="edge-empty" d="M 340 158 Q 372 256 435 334" marker-end="url(#arr-empty)" />

@@ -39,6 +39,13 @@ def core_cases():
                 tree = a.Program((), main, (*base, *steps, a.Assign(place, 1), a.Assign(destination, 2)))
                 yield Case(f"scalar-{rebinding}-write-{touched}-use-{used}", tree, one_flag)
 
+    # Reading x revokes r. Only the reachable guard can use the revoked handle.
+    update = a.If(flag, (a.Assign(rr, 1),), (a.Assign(rr, 2),))
+    for label, value in (("unreachable", 0), ("reachable", 1)):
+        guard = a.If(a.Compare("==", x, value), (a.Assign(rr, 9),))
+        body = (a.Let("x", 0, True), a.Let("r", a.Borrow(x)), update, guard)
+        yield Case(f"prophecy-guard-{label}", a.Program((), main, body), one_flag)
+
     # Two independent choices can expose an old subset relation after a conditional rebind.
     flags = a.Signature((), (a.Param("b", own), a.Param("c", own)), None)
     for arm, target in (("x", x), ("y", y)):
@@ -126,6 +133,13 @@ def array_cases():
     for label, body in (("raw", steps), ("guarded", (a.If(a.Compare("!=", i, 1), steps),))):
         yield Case(f"array-index-snapshot-{label}", a.Program((), sig, (init, *body)),
                    tuple(((3, 4), v) for v in (-1, 0, 1, 2)), "array")
+
+    # The two borrows overlap exactly when the index written through p is zero.
+    for label, index in (("distinct", 1), ("overlap", 0)):
+        body = (init, a.Let("pos", i, True), a.Let("p", a.Borrow(pos)), a.Assign(a.Deref(a.Var("p")), index),
+                a.Let("r", a.Borrow(a.Index(arr, 0))), a.Let("s", a.Borrow(a.Index(arr, pos))),
+                a.Assign(a.Deref(r), 7), a.Assign(a.Deref(s), 8))
+        yield Case(f"array-prophecy-{label}", a.Program((), sig, body), (((3, 4), 0), ((3, 4), 1)), "array")
 
     grid = a.Array(a.Pair(integer, data), 2)
     sig = signature((("arg", a.Own(grid)), ("i", own), ("j", own)))

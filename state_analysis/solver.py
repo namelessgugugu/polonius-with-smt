@@ -99,6 +99,8 @@ class Engine(Transfer):
                     thresholds[key],
                 )
             )
+            # Only an inductive whole-slot equality can carry a prophecy over
+            # the back edge. Reissuing the same loan ID gives a fresh prediction.
             candidates.append(symbol == self.get(first, key))
             if key in self.seeds:
                 candidates.append(symbol == self.seeds[key])
