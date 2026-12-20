@@ -4,6 +4,8 @@
 
 我们实现并对比了经典 Polonius 算法，并用一套独立的具体解释器进行 Soundness Check。
 
+> 面向课程评阅的完整单篇项目报告见 [REPORT.md](REPORT.md)。
+
 ---
 
 ## Motivation
@@ -202,6 +204,7 @@ assert result.proves_at(end, Compare("==", Var("y"), 6))  # *s = 6 后移动 x �
 
 | 文档 | 内容简介 |
 |---|---|
+| [项目报告（REPORT.md）](REPORT.md) | 面向课程评阅的自包含单篇报告（动机、示例推演、设计、评测、相关工作与总结） |
 | [系统架构与代码导读](docs/architecture.md) | 端到端数据流图、`state_analysis` 内部流水线、模块职责表与源码阅读顺序 |
 | [核心设计详解](docs/design.md) | 状态 $\Gamma$、SMT 权限树与预言变量、借用/失效/回收/清理规则、守卫合流、循环头与已知边界 |
 | [语言与契约手册](docs/language-and-contracts.md) | 小语言语义、表面语法与 AST 对照、权限视图节点（`Node`）及函数契约写法 |
