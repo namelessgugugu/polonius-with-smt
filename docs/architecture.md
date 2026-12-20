@@ -56,7 +56,7 @@
 降级完成后，核心求解按照 `SmtContext` → `Transfer` → `Engine` 三层协作，并在求解结束后通过 `StateQueries` 与查询层解耦：
 
 1. **`SmtContext`（[smt_context.py](../state_analysis/smt_context.py)）**：持有 `RefinedCFG`，为输入借用（`I_<param>`）与局部借用点（`L0`、`L1` 等）分配整数 ID，管理主求解器 `solver`、轻量候选求解器 `inference_solver` 及证明缓存，并负责诊断归因与记录。
-2. **`Transfer(SmtContext)`（[transfer.py](../state_analysis/transfer.py)）**：借助 [logical_tree.py](../state_analysis/logical_tree.py) 的类型导向 SMT 权限树，顺序解释单点上的七种指令。`lend` 为每个选中叶子创建预言变量，`touch` 和 `DropSlots` 在引用失效或销毁前调用 `resolve`，`reclaim` 和 `release` 用 `recover` 取回子引用归还的值。`kill_unborrowed` 清理死 loan，`apply`、`opaque_source` 和 `finish` 处理外部调用与返回检查。
+2. **`Transfer(SmtContext)`（[transfer.py](../state_analysis/transfer.py)）**：借助 [logical_tree.py](../state_analysis/logical_tree.py) 的类型导向 SMT 权限树，顺序解释单点上的七种指令，实现借用签发与预言分配（`lend`）、访问失效与最终值结算（`touch`/`invalidate`/`resolve`）、权限与预言回收（`reclaim`/`release`/`recover`）、死 loan 清理（`kill_unborrowed`）以及外部调用与返回检查（`apply`/`opaque_source`/`finish`）。
 3. **`Engine(Transfer)`（[solver.py](../state_analysis/solver.py)）**：负责全图前向不动点，维护优先级工作表、在分支汇合处执行共享选择器的守卫合流 `merge`，并在循环头结合 [loop_hints.py](../state_analysis/loop_hints.py) 的绑定依赖切片做有限候选谓词过滤与显式不变量检验。
 4. **只读查询解耦（`StateQueries` · [results.py](../state_analysis/results.py)）**：`Engine.run()` 结束时只将程序点到 $\Gamma$ 的映射副本、诊断与剪枝边交给 `StateAnalysis`。后续 `slot_at`（返回 `SlotView`）、`loans_at`、`proves_at` 经由 `StateQueries` 复用 loan 注册表、主求解器与证明缓存，无需继续持有 `Engine`。
 
@@ -78,7 +78,7 @@
 
 1. **独立具体执行 Oracle（[concrete.py](../experiments/concrete.py) · [concrete_views.py](../experiments/concrete_views.py)）**：绕过 CFG 降级直接解释执行 `Program` AST，为每个整数单元与数组头维护动态借用 tag 栈；在函数调用与返回处核对权限视图、契约逻辑变量、前后件契约与物理子位置来源，将异常精确区分为 `Violation`（程序违规）、`BoundsExit`、`OutsideDomain`、`BadExtern`（外部实现违约）与 `StepLimit`。
 2. **批量对照（[cases.py](../experiments/cases.py) · [borrow_check.py](../experiments/borrow_check.py)）**：在 117 个系统生成的程序（核心 `int`/`pair`、数组、外部函数三组）和 389 组输入/实现组合上分别运行前向 $\Gamma$、Polonius Naive（核心/支持片段）与具体解释器，自动检测任何健全性反例或核心片段精度回退。
-3. **命令行演示与测试（[demo.py](../demo.py) · `tests/`）**：`demo.py` 提供 17 个可打印表面语法的示例，并通过 `--engine baseline --facts <目录>` 导出供官方 Polonius CLI 使用的输入事实。`tests/` 维护 11 个模块、152 项单元测试（含 57 个程序的官方 Polonius CLI 差分测试）。
+3. **命令行演示与测试（[demo.py](../demo.py) · `tests/`）**：`demo.py` 提供 17 个可打印表面语法的示例，并通过 `--engine baseline --facts <目录>` 导出供官方 Polonius CLI 使用的输入事实；`tests/` 维护 11 个模块、152 项单元测试（含 57 个程序的官方 Polonius CLI 差分测试）。
 
 ---
 
@@ -86,8 +86,8 @@
 
 建议按以下顺序阅读源码：
 
-1. **运行示例**：先执行 `python -m demo array --show-code` 与 `python -m demo reborrow-snapshot --show-code`，再浏览 [demo.py](../demo.py) 了解 AST 构造方式。
-2. **数据模型**：阅读 [logical_tree.py](../state_analysis/logical_tree.py) 前 120 行，了解 `Slot(int)`、`Slot(pair)`、`Slot(array)` 的 Z3 Datatype 编码。
+1. **运行示例**：先执行 `python -m demo array --show-code`、`python -m demo prophecy --show-code` 与 `python -m demo reborrow-snapshot --show-code`，再浏览 [demo.py](../demo.py) 了解 AST 构造方式。
+2. **数据模型**：阅读 [logical_tree.py](../state_analysis/logical_tree.py) 前 130 行，了解 `Slot(int)`、`Slot(pair)`、`Slot(array)` 的 Z3 Datatype 编码及 `resolve`/`recover` 等基础操作。
 3. **静态降级与单点转移**：先浏览 [refined_ir.py](../state_analysis/refined_ir.py) 的七种指令，再阅读 [smt_context.py](../state_analysis/smt_context.py) 与 [transfer.py](../state_analysis/transfer.py) 中的 `touch`、`reclaim`、`release`、`kill_unborrowed`、`lend`、`write`。
 4. **全局求解**：阅读 [solver.py](../state_analysis/solver.py) 中的 `merge`、`templates`、`loop_entry` 与 `run`。
 5. **基线与 Oracle**：对照 [baseline/loan_analysis.py](../baseline/loan_analysis.py) 与 [experiments/concrete.py](../experiments/concrete.py)，查看静态抽象与动态执行语义的对应关系。
