@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from frontend import control_flow as cfg
 from frontend import lab_ast as a
 
-from .contracts import check_condition, external_names, possible_sources, same_data, validate, validate_node
+from .contracts import check_condition, external_names, possible_sources, validate, validate_node
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ class RefinedCFG(cfg.ControlFlowGraph):
 def compatible(left, right):
     if left is None or right is None:
         return left is right
-    return type(left) is type(right) and same_data(left.data, right.data)
+    return type(left) is type(right) and left.data == right.data
 
 
 class Lowering(cfg.StructuredLowering[RefinedCFG]):
@@ -109,7 +109,7 @@ class Lowering(cfg.StructuredLowering[RefinedCFG]):
             if isinstance(expr, a.Field) and isinstance(data, a.Pair):
                 mode = a.Own((data.first, data.second)[expr.index])
                 return cfg.PlaceInfo(base.path.project(f".{expr.index}"), mode, base.writable, a.Field(base.expr, expr.index))
-            if isinstance(expr, a.Index) and isinstance(data, (a.IntArray, a.Array)):
+            if isinstance(expr, a.Index) and isinstance(data, a.Array):
                 idx = self.observe(expr.index, env, point)
                 tag = str(expr.index) if type(expr.index) is int else "*"
                 return cfg.PlaceInfo(base.path.project(f"[{tag}]"), a.Own(data.element), base.writable, a.Index(base.expr, idx))
@@ -122,7 +122,7 @@ class Lowering(cfg.StructuredLowering[RefinedCFG]):
             return type(term)(self.observe(term.left, env, point), self.observe(term.right, env, point))
         length = isinstance(term, a.Len)
         part = self.place(term.place if length else term, env, point)
-        if not isinstance(part.mode, a.Own) or not isinstance(part.mode.data, (a.Array, a.IntArray) if length else a.IntType):
+        if not isinstance(part.mode, a.Own) or not isinstance(part.mode.data, a.Array if length else a.IntType):
             raise cfg.ProgramError(f"{self.ir.points[point].site}: invalid observation")
         target = self.temporary(cfg.INT)
         self.emit(point, Read(part.expr, target, length))

@@ -50,7 +50,7 @@ def domain(k, n):
 def _layout(data):
     if isinstance(data, a.Pair):
         return ("pair", _layout(data.first), _layout(data.second))
-    if isinstance(data, (a.Array, a.IntArray)):
+    if isinstance(data, a.Array):
         return ("array", _layout(data.element))
     return ("int",)
 
@@ -64,8 +64,11 @@ def _sort(layout):
     d = z.Datatype(f"GammaSlot{next(_ids)}")
     d.declare("empty", ("cause", I))  # cause is diagnostic only; zero denotes a move/undelivered slot.
     if layout[0] == "int":
-        d.declare("ready", ("value", I), ("watches", LOANS))
-        d.declare("lent", ("borrowers", LOANS), ("saved", LOANS))
+        # A reference owes its lender a final value, even while reborrowed.
+        # The second prophecy in Lent is what its own borrower will return.
+        d.declare("ready", ("value", I), ("watches", LOANS), ("prophecy", I))
+        d.declare("lent", ("borrowers", LOANS), ("saved", LOANS),
+                  ("saved_prophecy", I), ("returned", I))
     elif layout[0] == "pair":
         d.declare("pair", ("left", _sort(layout[1])), ("right", _sort(layout[2])))
     else:
@@ -80,8 +83,28 @@ def empty(data, cause=0):
     return sort(data).empty(cause)
 
 
+def owned(value):
+    """An owned integer has no lender. Its unused prophecy is never resolved."""
+    return S.ready(value, NO_LOANS, 0)
+
+
 def watches(t):
     return ite(S.is_ready(t), S.watches(t), ite(S.is_lent(t), S.saved(t), NO_LOANS))
+
+
+def prophecy(t):
+    """Final value owed to the parent of this present leaf."""
+    return ite(S.is_ready(t), S.prophecy(t), S.saved_prophecy(t))
+
+
+def recover(t):
+    """Take the child's final value, retaining the parent's own obligation."""
+    return S.ready(S.returned(t), S.saved(t), S.saved_prophecy(t))
+
+
+def resolve(t):
+    """End a present reference or forward its obligation to a live descendant."""
+    return prophecy(t) == ite(S.is_ready(t), S.value(t), S.returned(t))
 
 
 def lent_by(t, loan):
@@ -97,8 +120,8 @@ def without_watches(t, loans):
     w = watches(t)
     for loan in loans:
         w = z.SetDel(w, loan)
-    return ite(S.is_ready(t), S.ready(S.value(t), w),
-               ite(S.is_lent(t), S.lent(S.borrowers(t), w), t))
+    return ite(S.is_ready(t), S.ready(S.value(t), w, S.prophecy(t)),
+               ite(S.is_lent(t), S.lent(S.borrowers(t), w, S.saved_prophecy(t), S.returned(t)), t))
 
 
 def loan_set(ids):
@@ -113,11 +136,11 @@ def children(data, t):
     return ((data.first, simp(s.left(t))), (data.second, simp(s.right(t))))
 
 
-def fresh_int(coords=(), binders=None):
+def fresh_int(coords=(), binders=None, *, name="value"):
     value_sort = I
     for _ in coords:
         value_sort = z.ArraySort(I, value_sort)
-    value = z.FreshConst(value_sort, "value")
+    value = z.FreshConst(value_sort, name)
     if binders is not None:
         binders.append(value)
     for h in coords:
@@ -126,13 +149,18 @@ def fresh_int(coords=(), binders=None):
 
 
 def full(data, loans=NO_LOANS, coords=()):
+    def ready(value):
+        if loans.eq(NO_LOANS):
+            return owned(value)
+        return S.ready(value, loans, fresh_int(coords, name="prophecy"))
+
     s = sort(data)
     if isinstance(data, a.IntType):
-        return s.ready(fresh_int(coords), loans)
+        return ready(fresh_int(coords))
     if isinstance(data, a.Pair):
         return s.pair(full(data.first, loans, coords), full(data.second, loans, coords))
     h = index()
-    return s.arr(data.length, S.ready(0, loans), z.Lambda(h, full(data.element, loans, (*coords, h))))
+    return s.arr(data.length, ready(0), z.Lambda(h, full(data.element, loans, (*coords, h))))
 
 
 def walk(data, t, leaf, coords=()):
@@ -256,7 +284,7 @@ def weaken(data, t, need, names):
             left, right = children(data, t)
             l = go(*left, pats[0], env, both(allowed, exists), coords)
             r = go(*right, pats[1], env | captures, both(allowed, exists), coords)
-            return s.pair(l[0], r[0]), both(exists, l[1], r[1])
+            return ite(exists, s.pair(l[0], r[0]), t), both(exists, l[1], r[1])
         n, head, elems = s.length(t), s.header(t), s.elems(t)
         requested = isinstance(pat, a.Full) or pat.header
         ok = both(exists, n == data.length, S.is_ready(head) if requested else True)
@@ -265,7 +293,8 @@ def weaken(data, t, need, names):
             k = pure(pat.index, env)
             ok = both(ok, k.defined, domain(k.value, n))
             item, valid = go(data.element, z.Select(elems, k.value), pat.element, env, both(allowed, ok), coords)
-            return s.arr(n, delivered_head, z.Store(z.K(I, empty(data.element)), k.value, item)), both(ok, valid)
+            delivered = s.arr(n, delivered_head, z.Store(z.K(I, empty(data.element)), k.value, item))
+            return ite(exists, delivered, t), both(ok, valid)
         h = index()
         if isinstance(pat, a.Arr) and isinstance(pat.length, str):
             bind(pat.length, n, both(allowed, exists), coords)
@@ -273,7 +302,8 @@ def weaken(data, t, need, names):
         child = pat if isinstance(pat, a.Full) else pat.element
         item, valid = go(data.element, z.Select(elems, h), child, child_env,
                          both(allowed, exists, domain(h, n)), (*coords, h))
-        return s.arr(n, delivered_head, z.Lambda(h, item)), both(ok, forall(h, z.Implies(domain(h, n), valid)))
+        delivered = s.arr(n, delivered_head, z.Lambda(h, item))
+        return ite(exists, delivered, t), both(ok, forall(h, z.Implies(domain(h, n), valid)))
 
     delivered, valid = go(data, t, need, names, z.BoolVal(True), ())
     return simp(delivered), simp(valid), captures

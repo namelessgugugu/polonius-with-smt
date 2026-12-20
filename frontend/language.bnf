@@ -32,16 +32,14 @@
                 | array "<" <data>, <natural> ">"
                 | pair "<" <data>, <data> ">"
 
-<view>        ::= "~" <node> | "@{" <paths> "}" | ε
-<paths>       ::= <field-path> | <field-path>, <paths>
-<field-path>  ::= <field> | <field> <field-path>
-<field>       ::= .0 | .1
+# 两种数组写法共用 AST 节点 Array(element, length)。int[N] 是 Array(IntType(), N) 的表面简写。
 
-# 省略 <view> 表示 Full。@{...} 是 pair 字段视图的简写，路径必须存在。
-# 例如 pair<pair<int, int>, int[4]>@{.0.1, .1} 授予一个整数和整个数组。
-# 一条路径包含它的整棵子树。@{.0} 与 @{.0.0, .0.1} 在这个类型上等价。
+<view>        ::= "~" <node> | ε
 
-# 权限需求及值快照
+# 省略 <view> 表示 Full。对 pair<pair<int, int>, int[4]>，
+# 视图 Pair(Pair(Empty, Ready()), Full) 交付 .0.1 的整数和 .1 的整个数组。
+
+# 权限需求与契约逻辑变量
 
 <node>        ::= Full | Empty | Ready "(" <name>? ")"
                 | Pair "(" <node>, <node> ")"
@@ -50,15 +48,15 @@
                 | if <pure-comparison> then <node> else <node>
 <header>      ::= ", header" | ε
 <length>      ::= ", length =" <name> | ", length =" <natural> | ε
-<pure>        ::= <integer> | <snapshot> | <pure> + <pure> | <pure> - <pure>
-<snapshot>    ::= <name> | <snapshot>[<pure>]
+<pure>        ::= <integer> | <logical-var> | <pure> + <pure> | <pure> - <pure>
+<logical-var> ::= <name> | <logical-var>[<pure>]
 <predicate>   ::= <pure-comparison> | forall <name> in "[" <pure>, <pure> ")" "." <predicate>
 <pure-comparison> ::= <pure> <relation> <pure>
 
 # 参数与返回值按 Node 交付。Empty 可由任意子树满足，接收方得到空槽。
-# Ready 的名字绑定当前整数。At 选择一个界内位置，Arr 的元素捕获按其下标索引。
-# 前件使用形参的入口快照，后件也可使用结果的快照。逗号分隔的比较均须成立。
-# Python 中的 PairNode、When、Array(element, length) 分别构造 pair 需求、条件需求和递归数组类型。
+# Ready 的名字将当前整数绑定为契约逻辑变量。At 选择一个界内位置，Arr 内绑定的数组逻辑变量按其下标索引。
+# 前件使用形参捕获的契约逻辑变量，后件也可使用返回值捕获的逻辑变量。逗号分隔的比较均须成立。
+# Python 中的 PairNode 和 When 分别构造 pair 需求和条件需求。
 
 # 语句与控制流
 
@@ -106,8 +104,8 @@
 
 # 示例
 
-#   extern take_right: fn(p: own pair<int, int>@{.1}) -> void;
-#   extern first: for<'a> fn(r: &'a mut pair<int, int>@{.0}) -> &'a mut int;
+#   extern take_right: fn(p: own pair<int, int> ~ Pair(Empty, Ready())) -> void;
+#   extern first: for<'a> fn(r: &'a mut pair<int, int> ~ Pair(Ready(), Empty)) -> &'a mut int;
 #   extern touch: for<'a> fn(p: &'a mut int) -> void;
 #
 #   fn main(input: own int[4]) -> void {

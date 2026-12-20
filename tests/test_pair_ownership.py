@@ -1,11 +1,11 @@
 import unittest
 from dataclasses import replace
-from itertools import combinations, product
+from itertools import product
 
 from baseline import ProgramError, analyze as naive
-from baseline_demo import pair_split, partial_reborrow, return_left
+from demo import pair_split, partial_reborrow, return_left
 from frontend.lab_ast import (
-    Assign, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full, If, Index, IntArray,
+    Array, Assign, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full, If, Index,
     IntType, Let, MutRef, Own, Pair, PairNode, Param, Program, Ready, Reborrow, Signature, Var, While,
 )
 from state_analysis import Root, analyze
@@ -39,13 +39,16 @@ class PairOwnershipTests(unittest.TestCase):
                                 for d in result.diagnostics), result.diagnostics)
         return result
 
-    def test_legacy_field_paths_translate_to_recursive_demands(self):
-        shape = Pair(PAIR, IntArray(4))
-        self.assertEqual(Own(shape, {(0,)}).mask, {(0, 0), (0, 1)})
-        self.assertEqual(MutRef("a", shape, {(0,), (0, 0), (1,)}), MutRef("a", shape))
-        for paths in (set(), {()}, {(1, 0)}, {(2,)}, {(True,)}, {(0, 1, 0)}):
-            with self.subTest(paths=paths), self.assertRaises(ValueError):
-                Own(shape, paths)
+    def test_explicit_full_is_the_default_in_both_checkers(self):
+        shape = Pair(PAIR, Array(INT, 4))
+        for mode in (Own(shape), MutRef("a", shape)):
+            explicit = replace(mode, need=Full())
+            self.assertEqual(mode, explicit)
+            sig = Signature(("a",), (Param("p", explicit),), mode)
+            tree = Program((), sig, (), p)
+            for check in (naive, analyze):
+                with self.subTest(mode=mode, checker=check.__module__):
+                    self.assertTrue(check(tree).accepted)
 
     def test_direct_call_moves_unrequested_siblings_and_revokes_their_borrows(self):
         self.check(pair_split(), False, kind="borrow", site="body[3]")
@@ -55,12 +58,12 @@ class PairOwnershipTests(unittest.TestCase):
 
     def test_repeated_actual_is_moved_even_for_disjoint_and_zero_demands(self):
         shape = Pair(PAIR, INT)
-        leaves = ((0, 0), (0, 1), (1,))
-        views = [frozenset(v) for n in (1, 2, 3) for v in combinations(leaves, n)]
+        views = [PairNode(first, last) for first, last in product((Empty(), LEFT, RIGHT, Full()), (Empty(), Ready()))
+                 if (first, last) != (Empty(), Empty())]
         for mode in (Own(shape), MutRef("a", shape)):
             binders = ("a",) if isinstance(mode, MutRef) else ()
             for one, two in product(views, repeat=2):
-                f = external("f", replace(mode, fields=one), replace(mode, fields=two))
+                f = external("f", replace(mode, need=one), replace(mode, need=two))
                 tree = Program((f,), Signature(binders, (Param("p", mode),), None), (Call("f", (p, p)),))
                 with self.subTest(one=one, two=two, mode=mode):
                     self.assertEqual(analyze(tree).diagnostics[0].phase, "arg[1]")
@@ -77,7 +80,7 @@ class PairOwnershipTests(unittest.TestCase):
         self.check(program(init, Let("q", Borrow(right)), externs=(make,)), False)
 
     def test_whole_block_refill_for_pairs_and_array_children(self):
-        for missing in (PAIR, IntArray(2)):
+        for missing in (PAIR, Array(INT, 2)):
             shape = Pair(missing, INT)
             params = (Param("input", Own(shape, need=PairNode(Empty(), Ready()))), Param("new", Own(missing)))
             target = Field(left, 0) if missing == PAIR else Index(left, 0)
@@ -108,6 +111,14 @@ class PairOwnershipTests(unittest.TestCase):
         self.check(Program((), sig, (Let("s", Borrow(Deref(r))),)), False)
         self.check(Program((), sig, (Let("s", Reborrow(Deref(r), LEFT)),)), True)
 
+    def test_failed_demand_blames_only_a_requested_field(self):
+        body = (*SETUP, Let("r", Reborrow(p, LEFT)), Assign(left, 5), Call("take", (r,)))
+        for need, kind, loan in ((RIGHT, "move", None), (LEFT, "borrow", "L0")):
+            with self.subTest(need=need):
+                take = external("take", MutRef("a", PAIR, need=need))
+                result = analyze(program(*body, externs=(take,)))
+                self.assertEqual([(d.phase, d.kind, d.loan) for d in result.diagnostics], [("call", kind, loan)])
+
     def test_partial_reborrow_keeps_disjoint_permissions_and_refinements(self):
         self.check(partial_reborrow(), True)
         take = external("take", MutRef("a", PAIR, need=LEFT))
@@ -125,7 +136,7 @@ class PairOwnershipTests(unittest.TestCase):
 
     def test_nested_opaque_return_uses_one_compatible_subobject(self):
         data = Pair(PAIR, PAIR)
-        source = MutRef("a", data, {(0, 0), (1, 1)})
+        source = MutRef("a", data, need=PairNode(LEFT, RIGHT))
         choose = external("choose", source, result=MutRef("a", PAIR, need=RIGHT))
         for initial, lent in ((Borrow(p), set(product(range(2), repeat=2))),
                               (Reborrow(p, PairNode(LEFT, RIGHT)), {(0, 0), (1, 1)})):
@@ -180,7 +191,5 @@ class PairOwnershipTests(unittest.TestCase):
         self.assertEqual([good.slot_at(after, "p").field_at((i,)).status for i in (0, 1)], ["ready", "ready"])
 
     def test_naive_accepts_only_its_original_language(self):
-        with self.assertRaisesRegex(ProgramError, "field views"):
+        with self.assertRaisesRegex(ProgramError, "Node contracts"):
             naive(pair_split())
-        with self.assertRaisesRegex(ProgramError, "field views"):
-            analyze(pair_split()).reachable_facts()

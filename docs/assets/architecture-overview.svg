@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 564" width="1150" height="564" role="img" aria-label="polonius-with-smt 总体架构与数据流">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .frame { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; }
+      .group-front { fill: #f1f5f9; stroke: #94a3b8; stroke-width: 1.4; }
+      .group-oracle { fill: #ecfdf5; stroke: #34d399; stroke-width: 1.4; }
+      .group-base { fill: #fffbeb; stroke: #fbbf24; stroke-width: 1.4; }
+      .group-gamma { fill: #eef2ff; stroke: #818cf8; stroke-width: 1.4; }
+
+      .node-front { fill: #ffffff; stroke: #64748b; stroke-width: 1.4; }
+      .node-oracle { fill: #ffffff; stroke: #059669; stroke-width: 1.4; }
+      .node-base { fill: #ffffff; stroke: #d97706; stroke-width: 1.4; }
+      .node-gamma { fill: #ffffff; stroke: #4f46e5; stroke-width: 1.4; }
+
+      .group-title { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13px; font-weight: 700; }
+      .t-front { fill: #334155; }
+      .t-oracle { fill: #065f46; }
+      .t-base { fill: #92400e; }
+      .t-gamma { fill: #3730a3; }
+
+      .node-title { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13.5px; font-weight: 600; fill: #0f172a; text-anchor: middle; }
+      .node-sub { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 11px; fill: #475569; text-anchor: middle; }
+      .edge { fill: none; stroke: #475569; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .edge-gamma { fill: none; stroke: #4f46e5; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569" />
+    </marker>
+    <marker id="arrow-gamma" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1150" height="564" rx="12" />
+  <rect class="frame" x="6" y="6" width="1138" height="552" rx="10" />
+
+  <!-- Group: frontend/ -->
+  <rect class="group-front" x="24" y="24" width="236" height="516" rx="10" />
+  <text class="group-title t-front" x="40" y="48">frontend/ · 共享语言前端</text>
+
+  <!-- Node: pretty -->
+  <rect class="node-front" x="42" y="68" width="200" height="62" rx="8" />
+  <text class="node-title" x="142" y="95">表面语法渲染</text>
+  <text class="node-sub" x="142" y="115">frontend/pretty.py</text>
+
+  <!-- Node: AST -->
+  <rect class="node-front" x="42" y="182" width="200" height="66" rx="8" />
+  <text class="node-title" x="142" y="210">Program AST</text>
+  <text class="node-sub" x="142" y="231">frontend/lab_ast.py</text>
+
+  <!-- Node: CFG -->
+  <rect class="node-front" x="42" y="346" width="200" height="66" rx="8" />
+  <text class="node-title" x="142" y="374">共享结构化 CFG 构造</text>
+  <text class="node-sub" x="142" y="395">frontend/control_flow.py</text>
+
+  <!-- Group: experiments/ -->
+  <rect class="group-oracle" x="298" y="24" width="800" height="132" rx="10" />
+  <text class="group-title t-oracle" x="316" y="48">experiments/ · 独立验证</text>
+
+  <rect class="node-oracle" x="322" y="68" width="276" height="66" rx="8" />
+  <text class="node-title" x="460" y="96">具体解释器（Soundness Oracle）</text>
+  <text class="node-sub" x="460" y="117">concrete.py · concrete_views.py</text>
+
+  <rect class="node-oracle" x="802" y="68" width="272" height="66" rx="8" />
+  <text class="node-title" x="938" y="96">批量对照实验</text>
+  <text class="node-sub" x="938" y="117">borrow_check.py · cases.py</text>
+
+  <!-- Group: baseline/ -->
+  <rect class="group-base" x="298" y="176" width="800" height="132" rx="10" />
+  <text class="group-title t-base" x="316" y="200">baseline/ · Polonius Naive 基线</text>
+
+  <rect class="node-base" x="322" y="220" width="204" height="66" rx="8" />
+  <text class="node-title" x="424" y="248">NaiveLowering</text>
+  <text class="node-sub" x="424" y="269">baseline/lowering.py</text>
+
+  <rect class="node-base" x="556" y="220" width="216" height="66" rx="8" />
+  <text class="node-title" x="664" y="248">关系不动点求解</text>
+  <text class="node-sub" x="664" y="269">baseline/loan_analysis.py</text>
+
+  <rect class="node-base" x="802" y="220" width="272" height="66" rx="8" />
+  <text class="node-title" x="938" y="248">Analysis &amp; Diagnostics</text>
+  <text class="node-sub" x="938" y="269">baseline.analyze()</text>
+
+  <!-- Group: state_analysis/ -->
+  <rect class="group-gamma" x="298" y="328" width="800" height="212" rx="10" />
+  <text class="group-title t-gamma" x="316" y="352">state_analysis/ · 前向 Γ 检查器</text>
+
+  <rect class="node-gamma" x="316" y="400" width="226" height="72" rx="8" />
+  <text class="node-title" x="429" y="430">RefinedCFG + 有序指令</text>
+  <text class="node-sub" x="429" y="452">refined_ir.py · contracts.py</text>
+
+  <rect class="node-gamma" x="564" y="400" width="208" height="72" rx="8" />
+  <text class="node-title" x="668" y="430">Engine 不动点求解器</text>
+  <text class="node-sub" x="668" y="452">solver.py · loop_hints.py</text>
+
+  <rect class="node-gamma" x="802" y="366" width="272" height="72" rx="8" />
+  <text class="node-title" x="938" y="394">单点转移与 SMT 上下文</text>
+  <text class="node-sub" x="938" y="414">transfer.py · smt_context.py</text>
+  <text class="node-sub" x="938" y="429">logical_tree.py</text>
+
+  <rect class="node-gamma" x="802" y="454" width="272" height="66" rx="8" />
+  <text class="node-title" x="938" y="482">StateAnalysis &amp; SlotView</text>
+  <text class="node-sub" x="938" y="503">results.py</text>
+
+  <!-- Edges inside frontend -->
+  <path class="edge" d="M 142 182 L 142 133" marker-end="url(#arrow)" />
+  <path class="edge" d="M 142 248 L 142 343" marker-end="url(#arrow)" />
+
+  <!-- AST -> Concrete Interpreter -->
+  <path class="edge" d="M 242 215 L 274 215 L 274 101 L 319 101" marker-end="url(#arrow)" />
+
+  <!-- CFG -> Baseline & State Analysis -->
+  <path class="edge" d="M 242 368 L 274 368 L 274 253 L 319 253" marker-end="url(#arrow)" />
+  <path class="edge" d="M 242 390 L 274 390 L 274 436 L 313 436" marker-end="url(#arrow)" />
+
+  <!-- Experiments internal -->
+  <path class="edge" d="M 598 101 L 799 101" marker-end="url(#arrow)" />
+
+  <!-- Baseline internal -->
+  <path class="edge" d="M 526 253 L 553 253" marker-end="url(#arrow)" />
+  <path class="edge" d="M 772 253 L 799 253" marker-end="url(#arrow)" />
+
+  <!-- Baseline -> Compare -->
+  <path class="edge" d="M 938 220 L 938 137" marker-end="url(#arrow)" />
+
+  <!-- State Analysis internal -->
+  <path class="edge-gamma" d="M 542 436 L 561 436" marker-end="url(#arrow-gamma)" />
+  <path class="edge-gamma" d="M 772 422 L 787 422 L 787 402 L 799 402" marker-start="url(#arrow-gamma)" marker-end="url(#arrow-gamma)" />
+  <path class="edge-gamma" d="M 772 452 L 787 452 L 787 487 L 799 487" marker-end="url(#arrow-gamma)" />
+
+  <!-- StateAnalysis -> Compare (via clean right gutter) -->
+  <path class="edge" d="M 1074 487 L 1118 487 L 1118 101 L 1077 101" marker-end="url(#arrow)" />
+</svg>

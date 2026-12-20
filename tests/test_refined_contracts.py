@@ -1,13 +1,15 @@
 """End-to-end programs through the public AST, CFG, and refined fixed point."""
+import gc
 import unittest
+import weakref
 from dataclasses import replace
 
 import z3
 from frontend.control_flow import ProgramError
-from baseline_demo import take_at
+from demo import affine, take_at
 from frontend.lab_ast import (
     Add, Arr, Array, Assign, At, Borrow, Call, Compare, Deref, Empty, Extern, Field, Full,
-    ForAllIndex, If, Index, IntArray, IntType, Len, Let, LoopInvariant, MutRef, Own, Pair, PairNode, Param,
+    ForAllIndex, If, Index, IntType, Len, Let, LoopInvariant, MutRef, Own, Pair, PairNode, Param,
     Program, Ready, Reborrow, Signature, Var, When, While,
 )
 from state_analysis import Engine, analyze
@@ -15,7 +17,7 @@ from state_analysis.logical_tree import sort
 
 
 INT = IntType()
-A = IntArray(4)
+A = Array(INT, 4)
 a, i, j, p, q, k, x, y = map(Var, "aijpqkxy")
 
 
@@ -24,6 +26,56 @@ def sig(params=(), result=None, *, requires=(), ensures=(), lifetimes=()):
 
 
 class ContractTests(unittest.TestCase):
+    def test_completed_queries_do_not_retain_the_worklist_engine(self):
+        engine = Engine(affine(), 1500)
+        reference = weakref.ref(engine)
+        result = engine.run()
+        point = result.point_at("body[3]", "write")
+        engine.nodes.clear()
+        del engine
+        gc.collect()
+
+        self.assertIsNone(reference())
+        self.assertEqual(result.slot_at(point, "x").blocked_by, {"L0"})
+        self.assertEqual(result.loans_at(point, "s"), {"L0"})
+        value = Deref(Var("s"))
+        self.assertTrue(result.proves_at(point, Compare("==", value, value)))
+
+    def test_slot_projections_validate_arrays_and_pair_fields(self):
+        data = Array(Pair(INT, INT), 2)
+        slot = analyze(Program((), sig((("a", Own(data)),)), ())).slot_at("P0", "a")
+        pair = slot.index_at(0)
+        self.assertTrue(slot.index_at(index=0).term.eq(pair.term))
+        self.assertEqual(pair.field_at((1,)).status, "ready")
+        for index in (-1, 2, True):
+            with self.subTest(index=index), self.assertRaises(IndexError):
+                slot.index_at(index)
+            with self.subTest(field=index), self.assertRaises(IndexError):
+                pair.field_at((index,))
+        with self.assertRaises(TypeError):
+            pair.field_at((0, 0))
+
+    def test_proof_queries_check_source_types_before_reading_slots(self):
+        main = sig((("a", Own(A)), ("i", Own(INT)), ("p", MutRef("b", INT))), lifetimes=("b",))
+        result = analyze(Program((), main, ()))
+        for expr in (p, Deref(i), Field(i, 0), Len(i), Index(i, 0), Index(a, a), Add(a, 1), a):
+            with self.subTest(expr=expr), self.assertRaises(ProgramError):
+                result.proves_at("P0", Compare("==", expr, expr))
+        self.assertTrue(result.proves_at("P0", Compare("==", Deref(p), Deref(p))))
+        self.assertTrue(result.proves_at("P0", Compare("==", Len(a), 4)))
+
+    def test_repeated_engine_run_reconstructs_loop_states_and_pruned_edges(self):
+        tree = Program((), sig(), (Let("i", 0, True), While(Compare("<", i, 0), (Assign(i, 1),))))
+        engine = Engine(tree, 1500)
+        first = engine.run()
+        second = engine.run()
+        edge = (first.point_at("body[1]", "condition"), first.point_at("body[1]", "true"))
+        self.assertEqual(first.excluded, {edge: "infeasible guard"})
+        self.assertEqual(second.excluded, first.excluded)
+        self.assertEqual(second.nodes.keys(), first.nodes.keys())
+        self.assertTrue(second.accepted)
+        self.assertNotIn(edge[1], second.nodes)
+
     def test_call_transfers_a_selected_value_across_the_boundary(self):
         tree = take_at()
         self.assertTrue(analyze(tree).accepted)
@@ -88,7 +140,7 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(analyze(tree).accepted)
 
     def test_nested_arrays_update_only_one_pair_field_in_one_row(self):
-        data = Array(Pair(INT, IntArray(3)), 100_000)
+        data = Array(Pair(INT, Array(INT, 3)), 100_000)
         two = Field(Index(a, 2), 1)
         other = Field(Index(a, 3), 1)
         a20, a21, a30 = Index(two, 0), Index(two, 1), Index(other, 0)
@@ -103,10 +155,17 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(z3.is_expr(view.term))
 
     def test_array_lengths_are_values_in_one_logical_sort(self):
-        self.assertTrue(sort(Array(IntArray(2), 4)).eq(sort(Array(IntArray(9), 100_000))))
-        main = sig((("a", Own(IntArray(2))),), Own(IntArray(9)))
+        self.assertTrue(sort(Array(Array(INT, 2), 4)).eq(sort(Array(Array(INT, 9), 100_000))))
+        main = sig((("a", Own(Array(INT, 2))),), Own(Array(INT, 9)))
         with self.assertRaises(ProgramError):
             analyze(Program((), main, (), a))
+
+    def test_zero_length_array_still_requires_a_data_element(self):
+        invalid = Array(Pair(INT, MutRef("a", INT)), 0)
+        for need in (Full(), Empty()):
+            main = sig((("xs", Own(invalid, need=need)),), lifetimes=("a",))
+            with self.subTest(need=need), self.assertRaisesRegex(ProgramError, "not a data type"):
+                analyze(Program((), main, ()))
 
     def test_partial_array_reborrow_uses_a_snapshot_after_the_index_changes(self):
         data = Array(Pair(INT, INT), 4)
@@ -221,7 +280,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual([(d.kind, d.site, d.loan) for d in result.diagnostics], [("borrow", "body[5]", "L0")])
 
     def test_zero_length_header_has_authority_and_a_return_source(self):
-        zero = IntArray(0)
+        zero = Array(INT, 0)
         ref = MutRef("a", zero)
         params = (("p", ref), ("in", Own(zero)))
         main = sig(params, ref, lifetimes=("a",))

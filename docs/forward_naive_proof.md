@@ -39,7 +39,7 @@ $$
 由此得到两个结论。
 
 - **访问命中。** 若访问 `a` 从某个叶子的 `J` 中命中 $L$，则 `a` 与 $P_L$ 静态重叠，Naive 的输入中有本点撤销 $L$ 的 `loan_invalidated_at` 事实。
-- **确定覆盖。** 若 Naive 因赋值或存储销毁而 kill $L$，该操作确定覆盖整个 $P_L$。所有满足 $L\in J_f$ 的叶子都会被覆盖。按清理规则，出边上所有 `W` 随即删去这个旧编号。[PlacePath 的重叠与覆盖判定](frontend/control_flow.py) · [NaiveLowering.build 生成撤销与 kill 事实](baseline/lowering.py)
+- **确定覆盖。** 若 Naive 因赋值或存储销毁而 kill $L$，该操作确定覆盖整个 $P_L$。所有满足 $L\in J_f$ 的叶子都会被覆盖。按清理规则，出边上所有 `W` 随即删去这个旧编号。[PlacePath 的重叠与覆盖判定](../frontend/control_flow.py) · [NaiveLowering.build 生成撤销与 kill 事实](../baseline/lowering.py)
 
 例如，重绑 `r` 会使旧 `(*r)` 上的 `J` 消失。先前的子引用可以继续依赖底层存储的祖先 loan。若访问的是底层所有者，并且这次访问已使子引用失效，随后清理 `W` 会保留已经发生的失效。
 
@@ -64,13 +64,13 @@ $$
 | 在同一槽中沿 CFG 边保留 $L$ | 后继还会使用这版值，且途中没有重新定义，因此源端也活跃。由引理一，若源点确定 kill 了 $L$，则旧编号已被 Γ 清掉。继续传播的旧编号因而满足 R6。 |
 | 在分支或循环头合流 | 至少一个前驱贡献了该成员。Naive 也在同一程序点汇集各前驱推导出的事实。 |
 
-回边上的成员同样有一次首次推导。对推导轮次归纳就覆盖了任意次循环，无需在 Γ 中记录分支条件。反向 liveness 只用来陈述和证明与 Naive 的对应关系，$F$ 自身沿 CFG 向前传播。[Polonius 的 R1–R6](https://rust-lang.github.io/polonius/rules/loans.html) · [实验中的 Naive 不动点](baseline/loan_analysis.py#L133)
+回边上的成员同样有一次首次推导。对推导轮次归纳就覆盖了任意次循环，无需在 Γ 中记录分支条件。反向 liveness 只用来陈述和证明与 Naive 的对应关系，$F$ 自身沿 CFG 向前传播。[Polonius 的 R1–R6](https://rust-lang.github.io/polonius/rules/loans.html) · [实验中的 Naive 不动点](../baseline/loan_analysis.py#L116)
 
 ## 由延迟报错推出 Naive 的借用冲突
 
 证明借用冲突的逆否命题。假设 $F$ 在点 $q$ 使用引用时发现所需叶子可能已经失效。沿这项失效标记的推导回溯，能找到生成它的一次访问 $p$。当时的访问命中了某个 $L$，且某个引用槽 $u$ 的 `MayW` 含 $L$。
 
-从 $p$ 起，这版 $u$ 有一条 CFG 后缀通向使用。若它一直留在原槽，后缀可以直接通向 $q$。若它先被传给另一绑定或调用临时槽，第一次移交本身就是对 $u$ 的使用。若在任何使用前整槽覆盖，旧标记便无法沿这条来路导致 $q$ 的报错。因此，Naive 的反向 liveness 在 $p$ 将 $o_u$ 判为活跃。[实验中的 liveness 规则](baseline/loan_analysis.py#L98)
+从 $p$ 起，这版 $u$ 有一条 CFG 后缀通向使用。若它一直留在原槽，后缀可以直接通向 $q$。若它先被传给另一绑定或调用临时槽，第一次移交本身就是对 $u$ 的使用。若在任何使用前整槽覆盖，旧标记便无法沿这条来路导致 $q$ 的报错。因此，Naive 的反向 liveness 在 $p$ 将 $o_u$ 判为活跃。[实验中的 liveness 规则](../baseline/loan_analysis.py#L81)
 
 至此，Naive 在同一个点 $p$ 拥有三项事实。由引理一，本次访问撤销 $L$。由后续使用，$o_u$ 活跃。由引理二，$o_u$ 包含 $L$。R7 推出 `loan_live_at(L, p)`，R8 遂在 $p$ 报告借用冲突。[Polonius 的 R7–R8](https://rust-lang.github.io/polonius/rules/loans.html#loan-liveness-and-illegal-access-errors)
 
@@ -78,8 +78,8 @@ $$
 
 ## 整绑定移动与返回引用
 
-**移后使用。** 按值移动清空源绑定，整槽重新初始化清除其移动标记。若 $F$ 因可能已移动而拒绝一次使用，沿标记的传播可以找到从移动到使用、途中没有重新初始化该绑定的 CFG 路径。Naive 的移动分析沿这条路径产生 `move_errors`。[移动错误的传播](baseline/loan_analysis.py#L116)
+**移后使用。** 按值移动清空源绑定，整槽重新初始化清除其移动标记。若 $F$ 因可能已移动而拒绝一次使用，沿标记的传播可以找到从移动到使用、途中没有重新初始化该绑定的 CFG 路径。Naive 的移动分析沿这条路径产生 `move_errors`。[移动错误的传播](../baseline/loan_analysis.py#L99)
 
-**返回来源。** 每个可用引用叶至少有一个底层来源，合流时保留这条逐叶性质。例如，从同一生命周期的两个参数中任选一个返回时，可以知道来源一定存在，同时保留两个可能的输入。若结果可能来自不允许的输入生命周期 `'b`，沿其常驻输入编号的传递链，Naive 的 R1–R3 推出 `'b` 到返回生命周期的 `subset`，R9 报错。若结果可能指向局部所有者 `x`，直接借用 `x` 的根 loan 会流入始终活跃的返回 origin，Naive 在销毁 `x` 时报告冲突。若 `x` 更早已经销毁，之后使用该引用属于前一节的失效使用。[NaiveLowering 的 build 和 end_scope](baseline/lowering.py)
+**返回来源。** 每个可用引用叶至少有一个底层来源，合流时保留这条逐叶性质。例如，从同一生命周期的两个参数中任选一个返回时，可以知道来源一定存在，同时保留两个可能的输入。若结果可能来自不允许的输入生命周期 `'b`，沿其常驻输入编号的传递链，Naive 的 R1–R3 推出 `'b` 到返回生命周期的 `subset`，R9 报错。若结果可能指向局部所有者 `x`，直接借用 `x` 的根 loan 会流入始终活跃的返回 origin，Naive 在销毁 `x` 时报告冲突。若 `x` 更早已经销毁，之后使用该引用属于前一节的失效使用。[NaiveLowering 的 build 和 end_scope](../baseline/lowering.py)
 
 因此，在上述共同片段与转移规则下，$F$ 的每一种拒绝都能对应到 Naive 的一项拒绝，得到所述接受集包含关系。这个命题给出相对精度。要证明 $F$ 接受的每个程序在具体执行上都安全，还需单独建立 Γ 与具体借用状态之间的健全性不变量。

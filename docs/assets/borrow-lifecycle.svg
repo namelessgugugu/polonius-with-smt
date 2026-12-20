@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 440" width="1040" height="440" role="img" aria-label="权限叶子状态转移图">
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .frame { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; }
+
+      .node-ready { fill: #ecfdf5; stroke: #059669; stroke-width: 1.8; }
+      .node-lent { fill: #eef2ff; stroke: #4f46e5; stroke-width: 1.8; }
+      .node-empty { fill: #fff7ed; stroke: #ea580c; stroke-width: 1.8; }
+      .start-dot { fill: #334155; }
+
+      .state-title { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 14.5px; font-weight: 700; fill: #0f172a; text-anchor: middle; }
+      .state-sub { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #475569; text-anchor: middle; }
+
+      .lbl-bg { fill: #f8fafc; fill-opacity: 0.92; }
+      .lbl-main { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; font-weight: 600; fill: #1e293b; text-anchor: middle; }
+      .lbl-sub { font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11px; fill: #475569; text-anchor: middle; }
+
+      .edge-init { fill: none; stroke: #475569; stroke-width: 1.7; stroke-linecap: round; }
+      .edge-lend { fill: none; stroke: #4f46e5; stroke-width: 1.8; stroke-linecap: round; }
+      .edge-recover { fill: none; stroke: #059669; stroke-width: 1.8; stroke-linecap: round; }
+      .edge-empty { fill: none; stroke: #ea580c; stroke-width: 1.8; stroke-linecap: round; }
+    </style>
+
+    <marker id="arr-init" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#475569" />
+    </marker>
+    <marker id="arr-lend" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4f46e5" />
+    </marker>
+    <marker id="arr-recover" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arr-empty" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#ea580c" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1040" height="440" rx="12" />
+  <rect class="frame" x="6" y="6" width="1028" height="428" rx="10" />
+
+  <!-- Initial dot -->
+  <circle class="start-dot" cx="56" cy="118" r="7.5" />
+  <path class="edge-init" d="M 64 118 L 194 118" marker-end="url(#arr-init)" />
+  <text class="lbl-main" x="128" y="100">初始化 / 入口交付</text>
+
+  <!-- State: Ready -->
+  <rect class="node-ready" x="200" y="78" width="224" height="80" rx="10" />
+  <text class="state-title" x="312" y="111">Ready(v, W, p)</text>
+  <text class="state-sub" x="312" y="135">当前值 v，引用结束时 p = v</text>
+
+  <!-- State: Lent -->
+  <rect class="node-lent" x="676" y="78" width="224" height="80" rx="10" />
+  <text class="state-title" x="788" y="111">Lent(J, W, p, q)</text>
+  <text class="state-sub" x="788" y="135">保留 p，子引用将归还 q</text>
+
+  <!-- State: Empty -->
+  <rect class="node-empty" x="438" y="324" width="224" height="80" rx="10" />
+  <text class="state-title" x="550" y="357">Empty(cause)</text>
+  <text class="state-sub" x="550" y="381">不可用（0=移动，k&gt;0=借用失效）</text>
+
+  <!-- Ready -> Lent -->
+  <path class="edge-lend" d="M 424 96 Q 550 48 672 96" marker-end="url(#arr-lend)" />
+  <text class="lbl-main" x="550" y="36">签发 loan L (lend)</text>
+  <text class="lbl-sub" x="550" y="53">父叶写入 J = {L}，子叶获得 W父 ∪ {L}</text>
+
+  <!-- Lent -> Ready -->
+  <path class="edge-recover" d="M 676 140 Q 550 188 428 140" marker-end="url(#arr-recover)" />
+  <text class="lbl-main" x="550" y="196">父访问收回 (reclaim) 或无存活引用持有 J (release)</text>
+  <text class="lbl-sub" x="550" y="213">恢复为 Ready(q, W, p)</text>
+
+  <!-- Ready -> Empty (inner left diagonal) -->
+  <path class="edge-empty" d="M 340 158 Q 372 256 435 334" marker-end="url(#arr-empty)" />
+  <rect class="lbl-bg" x="282" y="242" width="206" height="38" rx="6" />
+  <text class="lbl-main" x="385" y="257">按值移动 (cause = 0)</text>
+  <text class="lbl-sub" x="385" y="274">或祖先访问命中 W (cause = L)</text>
+
+  <!-- Empty -> Ready (outer left recovery curve) -->
+  <path class="edge-recover" d="M 438 374 C 192 374, 170 264, 248 161" marker-end="url(#arr-recover)" />
+  <text class="lbl-main" x="128" y="294">可变所有者整块回填</text>
+  <text class="lbl-sub" x="128" y="311">(write)</text>
+
+  <!-- Lent -> Empty (right curve) -->
+  <path class="edge-empty" d="M 760 158 Q 730 268 665 344" marker-end="url(#arr-empty)" />
+  <text class="lbl-main" x="866" y="264">祖先访问命中 saved W (cause = L)</text>
+  <text class="lbl-sub" x="866" y="281">或整槽移动 (cause = 0)</text>
+</svg>

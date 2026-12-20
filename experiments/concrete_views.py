@@ -29,7 +29,7 @@ def allocate(typ, value):
     if isinstance(value, (list, tuple)):
         if isinstance(typ, a.Pair) and len(value) == 2:
             return [allocate(typ.first, value[0]), allocate(typ.second, value[1])]
-        if isinstance(typ, (a.IntArray, a.Array)) and len(value) == typ.length:
+        if isinstance(typ, a.Array) and len(value) == typ.length:
             return ArrayData([allocate(typ.element, item) for item in value], Cell(typ.length))
     raise ValueError(f"input {value!r} does not have type {typ}")
 
@@ -110,20 +110,6 @@ def evaluate(expr, names):
     return left + right if isinstance(expr, a.Add) else left - right
 
 
-def demand(mode):
-    if mode.fields is None:
-        return mode.need if mode.need is not None else a.Full()
-
-    def fields(typ, paths):
-        if not paths:
-            return a.Empty()
-        if isinstance(typ, a.Pair):
-            return a.PairNode(*(fields(child, [path[1:] for path in paths if path[0] == i])
-                                for i, child in enumerate((typ.first, typ.second))))
-        return a.Full()
-    return fields(mode.data, mode.fields)
-
-
 def free_names(node):
     """Which source bindings must be observed before a partial reborrow issues its tag?"""
     def terms(expr):
@@ -172,44 +158,77 @@ def select(data, need, names, live):
             table = table.setdefault(i, {})
         table[indices[-1]] = value
 
-    def visit(node, pat, indices, binders):
-        if isinstance(pat, a.Empty):
-            return None
-        if isinstance(pat, a.When):
-            chosen = pat.yes if evaluate(pat.test, names | captures | binders) else pat.no
-            return visit(node, chosen, indices, binders)
+    def header(array):
+        if array.header is None:
+            raise ViewError("missing array header permission")
+        live(array.header)
+        return array.header
+
+    def full(node):
         if node is None:
             raise ViewError("missing requested subtree")
         if isinstance(node, Cell):
             live(node)
-            if isinstance(pat, a.Ready):
-                capture(pat.name, indices, node.value)
             return node
         if isinstance(node, list):
-            pats = (pat, pat) if isinstance(pat, a.Full) else (pat.first, pat.second)
-            return [visit(child, view, indices, binders) for child, view in zip(node, pats, strict=True)]
-        size = len(node.items)
-        if isinstance(pat, a.Arr) and type(pat.length) is int and pat.length != size:
-            raise ViewError(f"requested length {pat.length} differs from the array length {size}")
-        header = None
-        if isinstance(pat, a.Full) or pat.header:
-            if node.header is None:
-                raise ViewError("missing array header permission")
-            live(node.header)
-            header = node.header
-        if isinstance(pat, a.At):
-            i = evaluate(pat.index, names | captures | binders)
-            if not 0 <= i < size:
-                raise ViewError(f"requested index {i} outside array of length {size}")
-            items = [None] * size
-            items[i] = visit(node.items[i], pat.element, indices, binders)
-            return ArrayData(items, header)
-        if isinstance(pat, a.Arr) and isinstance(pat.length, str):
-            capture(pat.length, indices, size)
-        items = []
-        for i, child in enumerate(node.items):
-            view, scope = (pat, binders) if isinstance(pat, a.Full) else (pat.element, binders | {pat.index: i})
-            items.append(visit(child, view, (*indices, i), scope))
-        return ArrayData(items, header)
+            return [full(child) for child in node]
+        head = header(node)
+        return ArrayData([full(child) for child in node.items], head)
 
-    return visit(data, need, (), {}), captures
+    def evaluate_at(expr, axes, coords):
+        return evaluate(expr, names | captures | dict(zip(axes, coords, strict=True)))
+
+    # Rows map enclosing Arr coordinates to concrete subtrees. Complete a
+    # pattern across its active rows before a later pattern reads its captures.
+    def visit(pat, rows, axes):
+        if not rows or isinstance(pat, a.Empty):
+            return dict.fromkeys(rows)
+        if isinstance(pat, a.Full):
+            return {coords: full(node) for coords, node in rows.items()}
+        if isinstance(pat, a.When):
+            yes, no = {}, {}
+            for coords, node in rows.items():
+                group = yes if evaluate_at(pat.test, axes, coords) else no
+                group[coords] = node
+            return visit(pat.yes, yes, axes) | visit(pat.no, no, axes)
+        if any(node is None for node in rows.values()):
+            raise ViewError("missing requested subtree")
+        if isinstance(pat, a.Ready):
+            for coords, cell in rows.items():
+                live(cell)
+                capture(pat.name, coords, cell.value)
+            return rows
+        if isinstance(pat, a.PairNode):
+            lefts = visit(pat.first, {coords: pair[0] for coords, pair in rows.items()}, axes)
+            rights = visit(pat.second, {coords: pair[1] for coords, pair in rows.items()}, axes)
+            return {coords: [lefts[coords], rights[coords]] for coords in rows}
+
+        arrays, children, offsets = {}, {}, {}
+        for coords, array in rows.items():
+            size = len(array.items)
+            arrays[coords] = ArrayData([None] * size, header(array) if pat.header else None)
+            if isinstance(pat, a.At):
+                i = evaluate_at(pat.index, axes, coords)
+                if not 0 <= i < size:
+                    raise ViewError(f"requested index {i} outside array of length {size}")
+                offsets[coords] = i
+                children[coords] = array.items[i]
+            else:
+                if type(pat.length) is int and pat.length != size:
+                    raise ViewError(f"requested length {pat.length} differs from the array length {size}")
+                if isinstance(pat.length, str):
+                    capture(pat.length, coords, size)
+                for i, child in enumerate(array.items):
+                    children[(*coords, i)] = child
+
+        if isinstance(pat, a.At):
+            items = visit(pat.element, children, axes)
+            for coords, i in offsets.items():
+                arrays[coords].items[i] = items[coords]
+        else:
+            items = visit(pat.element, children, (*axes, pat.index))
+            for coords, item in items.items():
+                arrays[coords[:-1]].items[coords[-1]] = item
+        return arrays
+
+    return visit(need, {(): data}, ())[()], captures

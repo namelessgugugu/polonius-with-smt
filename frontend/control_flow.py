@@ -5,10 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 from . import lab_ast as ast
-
-
-class ProgramError(ValueError):
-    """The source program is ill-formed or outside the selected checker's language."""
+from .lab_ast import ProgramError
 
 
 @dataclass(frozen=True)
@@ -34,9 +31,6 @@ class PlacePath:
 
     def project(self, part: str) -> PlacePath:
         return PlacePath(self.root, (*self.parts, part))
-
-    def fields(self, suffix: ast.FieldPath) -> PlacePath:
-        return PlacePath(self.root, self.parts + tuple(f".{i}" for i in suffix))
 
     def overlaps(self, other: PlacePath) -> bool:
         if self.root != other.root:

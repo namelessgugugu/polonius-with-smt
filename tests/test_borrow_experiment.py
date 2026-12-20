@@ -37,6 +37,18 @@ class BorrowExperimentTests(unittest.TestCase):
         self.assertEqual(result.executions, {(True, "completed"): 5, (False, "violation"): 1})
         self.assertFalse(result.precision or result.soundness or result.unfinished)
 
+    def test_prophecy_preserves_the_last_write_without_hiding_invalid_borrows(self):
+        for name, accepted, violations in (
+            ("prophecy-guard-unreachable", True, 0), ("prophecy-guard-reachable", False, 1),
+            ("array-prophecy-distinct", True, 0), ("array-prophecy-overlap", False, 2),
+        ):
+            with self.subTest(name=name):
+                result = compare((self.cases[name],))
+                self.assertEqual(result.programs, {(False, accepted): 1})
+                self.assertEqual(result.executions[accepted, "completed"], 2 - violations)
+                self.assertEqual(result.executions[accepted, "violation"], violations)
+                self.assertFalse(result.soundness or result.unfinished)
+
     def test_budget_exhaustion_is_reported_separately(self):
         sample = self.cases["return-input"]
         with self.assertRaises(StepLimit):

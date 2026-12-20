@@ -7,49 +7,6 @@ from frontend import lab_ast as a
 from frontend.control_flow import ProgramError
 
 
-@cache
-def canonical(data):
-    if isinstance(data, a.Pair):
-        return a.Pair(canonical(data.first), canonical(data.second))
-    if isinstance(data, (a.Array, a.IntArray)):
-        return a.Array(canonical(data.element), data.length)
-    if not isinstance(data, a.IntType):
-        raise ProgramError(f"not a data type: {data!r}")
-    return data
-
-
-def same_data(left, right):
-    return canonical(left) == canonical(right)
-
-
-@cache
-def subobjects(source, target):
-    """Static paths to compatible subobjects. None stands for a symbolic in-bounds index."""
-    if same_data(source, target):
-        return ((),)
-    if isinstance(source, a.Pair):
-        return tuple((i, *path) for i, t in enumerate((source.first, source.second)) for path in subobjects(t, target))
-    if isinstance(source, (a.Array, a.IntArray)) and source.length:
-        return tuple((None, *path) for path in subobjects(source.element, target))
-    return ()
-
-
-def demand(mode):
-    if mode.need is not None:
-        return mode.need
-    if mode.fields is None:
-        return a.Full()
-
-    def mask(data, paths):
-        if not paths:
-            return a.Empty()
-        if paths == a.leaf_paths(data):
-            return a.Full()
-        return a.PairNode(*(mask(child, {p[1:] for p in paths if p[0] == i})
-                            for i, child in enumerate((data.first, data.second))))
-    return mask(mode.data, mode.mask)
-
-
 def possible_sources(source, result):
     """Rule out statically impossible projections. Dependent demands are checked on logical terms."""
     if not isinstance(source, a.MutRef) or source.lifetime != result.lifetime:
@@ -88,15 +45,15 @@ def possible_sources(source, result):
         return True
 
     valid = []
-    for path in subobjects(source.data, result.data):
-        view = demand(source)
+    for path in a.subobjects(source.data, result.data):
+        view = source.need
         for step in path:
             if isinstance(view, a.When):
                 # The runtime candidate obligation checks the entire conditional tree.
                 view = a.Full()
                 break
             view = child(view, step)
-        if supplies(view, demand(result), canonical(result.data)):
+        if supplies(view, result.need, result.data):
             valid.append(path)
     return tuple(valid)
 
@@ -175,8 +132,19 @@ def check_condition(expr, scope):
     check_expr(expr.right, scope)
 
 
+@cache
+def _validate_data(data):
+    if isinstance(data, a.Array):
+        _validate_data(data.element)
+    elif isinstance(data, a.Pair):
+        _validate_data(data.first)
+        _validate_data(data.second)
+    elif not isinstance(data, a.IntType):
+        raise ProgramError(f"not a data type: {data!r}")
+
+
 def validate_node(node, data, scope, captures, depth=0):
-    data = canonical(data)
+    _validate_data(data)
 
     def bind(name):
         if name is not None:
@@ -221,13 +189,13 @@ def validate(sig, name):
     scope = {}
     for param in sig.params:
         captures = {}
-        validate_node(demand(param.mode), param.mode.data, scope, captures)
+        validate_node(param.mode.need, param.mode.data, scope, captures)
         scope.update(captures)
     for condition in sig.requires:
         check_condition(condition, scope)
     if sig.result is not None:
         captures = {}
-        validate_node(demand(sig.result), sig.result.data, scope, captures)
+        validate_node(sig.result.need, sig.result.data, scope, captures)
         scope.update(captures)
     for condition in sig.ensures:
         check_condition(condition, scope)

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from itertools import count
 
 from frontend import lab_ast as a
-from experiments.concrete_views import (Cell, Data, ViewError, allocate, cells, compare_values, demand, evaluate,
+from experiments.concrete_views import (Cell, Data, ViewError, allocate, cells, compare_values, evaluate,
                                         free_names, matches_shape, select, supplies_subobject)
 
 
@@ -233,7 +233,7 @@ class Execution:
         place = value if isinstance(value, Place) else Place(value)
         if not matches_shape(place.data, mode.data):
             raise Violation("type", self.site, "value does not have the declared data shape")
-        return self.narrow(place, demand(mode), names)
+        return self.narrow(place, mode.need, names)
 
     def arguments(self, sig, actuals):
         names, env, sources = {}, {}, []

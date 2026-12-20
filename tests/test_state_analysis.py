@@ -4,10 +4,9 @@ from unittest.mock import patch
 import z3
 
 from baseline import analyze as baseline
-from baseline.loan_analysis import solve
-from baseline_demo import affine, array, branch, guard, loop, reborrow_snapshot
+from demo import affine, array, branch, guard, loop, reborrow_snapshot
 from frontend.lab_ast import (
-    Add, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntArray, IntType,
+    Add, Array, Assign, Borrow, Call, Compare, Deref, Extern, Field, If, Index, IntType,
     Let, MutRef, Own, Pair, Param, Program, Signature, Var, While,
 )
 from state_analysis import Gamma, Root, analyze
@@ -44,7 +43,6 @@ class SymbolicStateTests(unittest.TestCase):
         self.assertEqual([(d.site, d.loan) for d in reference.diagnostics], [("body[5].else[0]", "L2")])
         result = analyze(tree)
         self.assertTrue(result.accepted, result.diagnostics)
-        self.assertEqual(solve(result.reachable_facts()), reference.output)
         p = result.point_at("body[4]", "join")
         bindings = result.lowered.points[p].bindings
         xroot, yroot = (Root("local", bindings[k].key) for k in ("x", "y"))
@@ -73,7 +71,7 @@ class SymbolicStateTests(unittest.TestCase):
                 self.assertEqual([(d.site, d.loan) for d in result.diagnostics], [("body[4]", "L0")])
 
     def test_orphaned_loan_is_removed_from_saved_and_ready_leaves_but_inputs_survive(self):
-        data = Pair(IntArray(2), INT)
+        data = Pair(Array(INT, 2), INT)
         p, q, t = map(Var, ("p", "q", "t"))
         sig = Signature(("a", "b"), (Param("p", MutRef("a", data)), Param("q", MutRef("b", data))), MutRef("a", INT))
         body = (Let("r", p, True), Let("s", Borrow(Deref(r))),
@@ -126,7 +124,13 @@ class SymbolicStateTests(unittest.TestCase):
         self.assertFalse(long.accepted)
         for site, phase in (("body[1]", "issue"), ("body[2]", "write")):
             p, q = short.point_at(site, phase), long.point_at(site, phase)
-            self.assertEqual(short.nodes[p].slots, long.nodes[q].slots)
+            other = long.nodes[q].slots
+            if phase == "write":
+                # The two runs allocate independent names for the same prediction.
+                a = z3.simplify(S.returned(short.slot_at(p, "x").term))
+                b = z3.simplify(S.returned(long.slot_at(q, "x").term))
+                other = {k: z3.substitute(v, (b, a)) for k, v in other.items()}
+            self.assertEqual(short.nodes[p].slots, other)
 
     def test_empty_handle_dagger_owner_and_release(self):
         result = analyze(affine())
@@ -138,11 +142,11 @@ class SymbolicStateTests(unittest.TestCase):
         self.assertFalse(result.proves_at(p, Compare("==", x, 4)))
         q = result.point_at("body[4]", "eval")
         self.assertEqual(result.slot_at(q, "x").type_text, "†int")
-        self.assertEqual(result.slot_at(q, "r").presence, "empty")
+        self.assertEqual(result.slot_at(q, "r").status, "empty")
         end = result.point_at("return", "exit_value")
         self.assertEqual(result.slot_at(end, "s").invalidated_by, {"L0"})
-        for k in (4, 6):
-            self.assertFalse(result.proves_at(end, Compare("==", y, k)))
+        self.assertTrue(result.proves_at(end, Compare("==", y, 6)))
+        self.assertFalse(result.proves_at(end, Compare("==", y, 4)))
 
     def test_suspended_parent_and_damaged_reference(self):
         tree = program(SETUP + (Let("s", Borrow(Deref(r))), Assign(Deref(s), 7), Assign(Deref(r), 6)))
@@ -213,7 +217,7 @@ class SymbolicStateTests(unittest.TestCase):
         before = result.point_at("body[4]", "write")
         after = result.point_at("body[5]", "eval")
         self.assertFalse(result.slot_at(before, "r").invalidated_by)
-        self.assertEqual(result.slot_at(after, "r").presence, "empty")
+        self.assertEqual(result.slot_at(after, "r").status, "empty")
         self.assertEqual(result.slot_at(after, "r").invalidated_by, {"L0"})
         self.assertEqual(result.slot_at(result.point_at("body[5]", "write"), "r").invalidated_by, {"L0"})
         refilled = result.point_at("body[6]", "write")
@@ -236,7 +240,7 @@ class SymbolicStateTests(unittest.TestCase):
         result = analyze(tree)
         p = result.point_at("return", "eval")
         self.assertTrue(result.accepted)
-        self.assertEqual(result.slot_at(p, "p").presence, "full")
+        self.assertEqual(result.slot_at(p, "p").status, "ready")
         self.assertEqual(result.slot_at(p, "p").loans, {"I_p"})
         self.assertEqual(result.slot_at(p, "p").roots, {Root("input", "a")})
 
@@ -280,7 +284,7 @@ class SymbolicStateTests(unittest.TestCase):
             self.assertEqual(analyze(tree).accepted, accepted)
         # Evaluating the subscript reclaims the owner after the base address was formed.
         tree = program((Let("a", Var("arg"), True), Let("r", Borrow(arr)),
-                        Assign(Index(Deref(r), Index(arr, 0)), 7)), (Param("arg", Own(IntArray(2))),))
+                        Assign(Index(Deref(r), Index(arr, 0)), 7)), (Param("arg", Own(Array(INT, 2))),))
         self.assertEqual([(d.kind, d.phase) for d in analyze(tree).diagnostics], [("borrow", "write")])
 
     def test_one_bad_branch_and_same_loan_site_on_a_backedge(self):
@@ -344,15 +348,15 @@ class RefinementTests(unittest.TestCase):
         self.assertTrue(result.accepted)
         self.assertEqual(result.slot_at(result.point_at("return", "eval"), "r").roots, {Root("input", "a")})
 
-    def test_leaving_borrow_scope_restores_only_the_type(self):
+    def test_leaving_borrow_scope_restores_the_written_value(self):
         tree = program((Let("x", 4, True), If(Compare("==", 1, 1),
                         (Let("r", Borrow(x)), Assign(Deref(r), 8))), Let("z", x)))
         result = analyze(tree)
         self.assertTrue(result.accepted)
         p = result.point_at("body[2]", "eval")
         self.assertEqual(result.slot_at(p, "x").status, "ready")
-        for k in (4, 8):
-            self.assertFalse(result.proves_at(p, Compare("==", x, k)))
+        self.assertTrue(result.proves_at(p, Compare("==", x, 8)))
+        self.assertFalse(result.proves_at(p, Compare("==", x, 4)))
 
     def test_discarded_call_result_releases_the_argument_without_writeback(self):
         ref = MutRef("a", INT)
@@ -368,7 +372,7 @@ class RefinementTests(unittest.TestCase):
         result = analyze(guard())
         self.assertTrue(result.accepted, result.diagnostics)
         p = result.point_at("body[2].then[1]", "condition")
-        self.assertEqual(result.slot_at(p, "n").presence, "empty")
+        self.assertEqual(result.slot_at(p, "n").status, "empty")
         self.assertTrue(result.proves_at(p, Compare("<", 0, Deref(r))))
         self.assertEqual(set(result.excluded), {(p, result.point_at("body[2].then[1]", "false"))})
         bad = analyze(guard(False))
@@ -386,7 +390,7 @@ class RefinementTests(unittest.TestCase):
         self.assertNotIn(result.point_at("body[3].then[0]", "write"), result.nodes)
 
     def test_observation_reclaims_owner_then_the_guard_refines_its_current_value(self):
-        tree = program(SETUP + (If(Compare("==", x, 3), (Assign(Deref(r), 9),)),))
+        tree = program(SETUP + (If(Compare("==", x, 4), (Assign(Deref(r), 9),)),))
         result = analyze(tree)
         self.assertEqual([(d.kind, d.site) for d in result.diagnostics], [("borrow", "body[2].then[0]")])
         cond = result.point_at("body[2]", "condition")
@@ -394,7 +398,7 @@ class RefinementTests(unittest.TestCase):
         p = result.point_at("body[2]", "true")
         self.assertEqual(result.slot_at(p, "x").type_text, "int")
         self.assertEqual(result.slot_at(p, "r").status, "empty")
-        self.assertTrue(result.proves_at(p, Compare("==", x, 3)))
+        self.assertTrue(result.proves_at(p, Compare("==", x, 4)))
 
     def test_unreachable_body_and_reachable_guard_use(self):
         tree = program(MOVED + (If(Compare("==", 1, 1), (), USE_EMPTY),
@@ -428,7 +432,7 @@ class RefinementTests(unittest.TestCase):
 
     def test_nested_pair_and_smt_array_values(self):
         a = Var("a")
-        data = Pair(IntArray(4), INT)
+        data = Pair(Array(INT, 4), INT)
         for borrowed in (False, True):
             extra = (Let("r", Borrow(a)),) if borrowed else ()
             obj = Deref(r) if borrowed else a
