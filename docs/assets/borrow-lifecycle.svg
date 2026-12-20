@@ -63,7 +63,7 @@
   <!-- Ready -> Lent -->
   <path class="edge-lend" d="M 424 96 Q 550 48 672 96" marker-end="url(#arr-lend)" />
   <text class="lbl-main" x="550" y="36">签发 loan L (lend)</text>
-  <text class="lbl-sub" x="550" y="53">父叶写入 J = {L}，子叶获得 W父 ∪ {L}</text>
+  <text class="lbl-sub" x="550" y="53">父叶写入 J = {L} 与新预言 q，子叶获得 W父 ∪ {L} 与 q</text>
 
   <!-- Lent -> Ready -->
   <path class="edge-recover" d="M 676 140 Q 550 188 428 140" marker-end="url(#arr-recover)" />

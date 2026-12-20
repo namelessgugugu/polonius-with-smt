@@ -19,8 +19,8 @@ Rust 使用的是 Affine 的类型系统，即一个（非 Copy）值至多被�
 本项目以纯前向借用分析 [[Wu26]](#references) 为出发点，将借用权限与数值/路径推理统一到同一个 SMT 框架中。具体包括四个核心部分：
 
 1. **语言规约扩展**：在仿射核心语言上引入权限视图 `~ view`、显式部分再借用 `reborrow(place, view)`、函数契约与可选循环不变量，使用户能够表达细粒度部分所有权与数值依赖；
-2. **符号状态与权限树**：在 CFG 的每个程序点前向维护符号状态 $\Gamma = (\text{slots}, \phi)$，以类型导向的递归 SMT 权限树统一编码所有权、借用集合 $J/W$ 与路径/数值约束；
-3. **借用生命周期与单点转移**：在延迟报错的纯前向语义下定义借用签发、访问失效、权限回收与死 loan 清理规则，并在单点转移中检查调用与返回义务；
+2. **符号状态与权限树**：在 CFG 的每个程序点前向维护符号状态 $\Gamma = (\text{slots}, \phi)$，以类型导向的递归 SMT 权限树统一编码所有权、借用集合 $J/W$、可变借用的最终值预言以及路径/数值约束；
+3. **借用生命周期与单点转移**：在延迟报错的纯前向语义下定义借用签发、访问失效、最终值归还与权限回收以及死 loan 清理规则，并在单点转移中检查调用与返回义务；
 4. **控制流合流与循环不动点**：分支汇合处用共享选择器 `ite(choice, ...)` 保留跨变量关联，循环头用有限候选谓词的归纳过滤保证收敛。
 
 理论上，即便退化到不使用数值精化与数组下标的核心片段，我们也在 [Proof](forward_naive_proof.md) 中非形式化论证了本方法不弱于 Polonius Naive，即 $\operatorname{Accept}(N) \subseteq \operatorname{Accept}(F)$。
@@ -44,7 +44,7 @@ Rust 使用的是 Affine 的类型系统，即一个（非 Copy）值至多被�
 每个程序点上的符号状态为一个 pair $\Gamma = (\text{slots}, \phi)$：
 
 - $\text{slots}$：从每个变量或临时值到权限树的映射，表示其持有的所有权；
-- $\phi$：共享的路径约束布尔公式（由入口前提、分支守卫、函数后件、数组界内条件等累积）。
+- $\phi$：共享的路径约束布尔公式（由入口前提、分支守卫、函数后件、数组界内条件以及预言归还等式累积）。
 
 权限树的形状由数据的类型递归决定：
 
@@ -59,7 +59,10 @@ Slot(array<A>)  = Empty(cause) | Arr(length, header: Slot(int), elems: Array(Int
 1. **叶子上的两个集合 $J$ 与 $W$**：
    - **$J$（`borrowers`）** 是静态 loan 编号的 SMT 集合，记录在处于 `Lent` 状态的父叶子上，表示**直接借走该叶子的 loan**。在任一单次具体执行中，独占借出的叶子恰有一个直接借用者（$|J| = 1$）。
    - **$W$（`watches` / `saved`）** 也是静态 loan 编号的 SMT 集合，记录在引用叶子上（无论是 `Ready` 还是暂时再借出后的 `Lent`），表示**该引用依赖的所有 loan（含祖先与本次借用）**。所有者的 $W$ 恒为空集 $\emptyset$。
-2. **预言变量（prophecy variable）**。借鉴 [RustHorn](https://arxiv.org/abs/2002.09002) 和 [Creusot](https://guide.creusot.rs/representation_of_types/mutable_borrows.html) 对可变借用当前值与最终值的区分，引用借入时的 $p$ 代表这份权限最终要归还的整数值。再次借出时，父引用保留 $p$，并用新的 $q$ 代表子引用将归还的值。所有者没有上一层归还义务，自己的 $p$ 只作占位。两者都属于检查器内部的逻辑变量，程序不能直接读取它们。
+2. **叶子上的预言变量 $p$ 与 $q$（prophecy variable）**：
+   - 借鉴 [[RustHorn]](#references) 与 [[Creusot]](#references) 对可变借用“当前值”与“最终值”的区分，引用叶子在 `Ready(value, W, p)` 中同时记录当前值 `value` 与结束时归还给借出方的最终值预言 $p$；
+   - 再次借出时，父叶在 `Lent(J, W, p, q)` 中保留自身的归还义务 $p$，并引入新鲜预言 $q$ 表示子引用将归还的值；所有者没有上一层借出方，其 $p$ 仅作占位；
+   - 两者均属于检查器内部的逻辑变量，程序不能直接读取它们。
 3. **`Empty(cause)` 的诊断字段**：
    - `cause == 0` 表示该槽因移动或未交付而为空（报错类型为 `move`）；
    - `cause == k > 0` 表示该引用叶子因 loan `k` 被撤销而失效（报错类型为 `borrow`，并指向对应的 loan 名称）。
@@ -80,31 +83,34 @@ Slot(array<A>)  = Empty(cause) | Arr(length, header: Slot(int), elems: Array(Int
 
 对 `&mut place` 或 `reborrow(place, need)` 签发静态编号 `L`：
 
-1. 若涉及数组下标 `&mut a[i]`，先在当前状态求值下标 `i`（下标越界则终止该条执行路径，等价于在 `phi` 中加入界内约束）；之后修改变量 `i`，已写入槽中的借用保持原位。
-2. 先按视图选出需要的叶子，再由 `touch` 撤销冲突引用并确定能收回的值，最后证明视图可用。例如 `Pair(Ready(k), At(k, Ready()))` 左侧的最终值可以决定右侧下标是否有效。
-3. 对每个选中的 `Ready(v, W, p)` 生成新预言 $q$，父叶变成 `Lent({L}, W, p, q)`，子叶得到 `Ready(v, W ∪ {L}, q)`。同一笔 loan 的各字段各有自己的 $q$。数组用新鲜 SMT 数组按坐标取值，嵌套数组沿每一维取下标。未选中的部分保持原状。
+1. 若涉及数组下标 `&mut a[i]`，先在当前状态求值下标 `i`（下标越界则终止该条执行路径，等价于在 `phi` 中加入界内约束）；之后修改变量 `i`，已写入槽中的借用保持原位；
+2. 先按权限视图选出需要的叶子，再通过 `touch` 撤销冲突引用并确定可收回的值，随后证明所选视图可用（例如 `Pair(Ready(k), At(k, Ready()))` 左侧收回的最终值可以决定右侧下标是否有效）；
+3. 对每个选中的 `Ready(v, W, p)` 分配新鲜预言 $q$：父叶更新为 `Lent({L}, W, p, q)`，子叶获得 `Ready(v, W ∪ {L}, q)`（父为所有者时 `W = ∅`）。同一笔 loan 覆盖的各字段各自拥有独立的 $q$；数组场景则以新鲜 SMT 数组按各维下标索引，未选中的部分保持原状。
 
 ### 访问失效（`touch` & `invalidate`）
 
 每当读、写、移动或再借用某个位置时：
 
 1. 收集被访问（且在权限掩码内）所有叶子上的直接借用者集合 $J$；
-2. 扫描当前 $\Gamma$ 中**全部引用槽（含实参临时槽）**。若命中条件为 $g$，先向 $\phi$ 加入 $g \Rightarrow \mathrm{resolve}(叶子)$，再在同一条件下将该叶子变为 `Empty(cause=k)`。缺失子树与未命中的引用不受影响。数组上的等式只量化有效下标。
+2. 扫描当前 $\Gamma$ 中**全部引用槽（含实参临时槽）**：若某引用叶子的 $W$ 在条件 $g$ 下与命中的 $J$ 相交，先向 $\phi$ 加入最终值归还约束 $g \Rightarrow \mathrm{resolve}(\text{叶子})$（见下节），再在同一条件下将该叶子置为 `Empty(cause=k)`；缺失子树与未命中的引用不受影响，数组上的等式仅量化有效下标。
 
-### 归还最终值与权限回收
+### 最终值归还与权限回收（`resolve`、`reclaim` & `release`）
 
-通过引用写入会更新当前值 $v$，保留原有的 $W$ 和 $p$。移动把整份义务转交给新绑定。引用被撤销、离开作用域或被重绑时，检查器在丢弃旧句柄之前对每个仍存在的叶子加入以下约束。
+通过引用写入会更新当前值 $v$，保留原有的 $W$ 与归还义务 $p$；移动引用则将整份义务连同槽状态一并转交给新绑定。每当引用被撤销、离开作用域或被重绑时，检查器在丢弃旧句柄前对每个仍存在的叶子向 $\phi$ 加入 `resolve` 约束：
 
 | 结束的引用叶子 | `resolve` 约束 | 含义 |
 |---|---|---|
-| `Ready(v, W, p)` | $p=v$ | 归还最后一次写入的值。未发生写入时归还借入的值。 |
-| `Lent(J, W, p, q)` | $p=q$ | 子引用仍可能写入，将当前引用的归还义务传给子引用。 |
+| `Ready(v, W, p)` | $p = v$ | 归还最后一次写入的值（未发生写入时即归还借入时的初值） |
+| `Lent(J, W, p, q)` | $p = q$ | 子引用仍可能继续写入，将当前引用的归还义务转发给子引用 |
 
-访问父位置触发主动回收（`reclaim`）。若转移后父叶的 $J$ 已与所有存活引用的 $W$ 无交集，则自动释放（`release`）。两种情况都将 `Lent(J, W, p, q)` 恢复为 `Ready(q, W, p)`。父引用可以继续改写当前值，后续写入不改变已归还的 $q$，直至父引用自己结束才确定 $p$。
+权限回收分为两种情形：
 
-例如 `python -m demo prophecy --show-code` 中，`r = &mut x` 和 `s = &mut *r` 依次产生 $p$ 和 $q$。执行 `*s = 5` 后直接读取 `x` 会同时撤销两层引用，由 `s` 得到 $q=5$，由仍在借出的 `r` 得到 $p=q$。因此 `x == 3` 的分支不可达。将写入值改成 3（`prophecy-conflict`）后，分支内使用失效的 `r` 就会报错。
+- **主动回收（`reclaim`）**：访问父位置后，被访问位置上的 `Lent(J, W, p, q)` 恢复为 `Ready(q, W, p)`；
+- **自动释放（`release`）**：单点指令执行后，若某父叶的 $J$ 已与当前 $\Gamma$ 中所有存活引用叶子的 $W$ 均无交集，同样自动恢复为 `Ready(q, W, p)`。
 
-外部调用会移动实参。被调用者可能修改收到的值，检查器不对移交的引用直接使用上述结束规则。若返回引用，选中的实际子位置同时提供 $W$ 和预言变量，返回时的当前值由新符号与契约后件描述。未返回且可能被改写的叶子没有额外等式，收回后其值仍可未知。
+父引用恢复就绪后可继续改写当前值，后续写入不会改变已归还的 $q$，直到父引用自身结束时再结算 $p$。例如对嵌套借用 `r = &mut x; s = &mut *r;`（分别分配预言 $p$ 与 $q$），执行 `*s = 5;` 后直接读取 `x` 会同时撤销两层引用：由 `s` 得到 $q = 5$，由仍处于借出状态的 `r` 得到 $p = q$，从而在回收 `x` 后直接推出 `x == 5` 并剪去 `if x == 3 { *r = 9; }` 的不可达冲突分支；若将写入值改为 `3`，该分支可达并在使用失效引用 `r` 时准确报错（对应 `demo` 中的 `prophecy` 与 `prophecy-conflict`）。
+
+外部调用按值移交实参，由于被调方可能改写收到的任意权限单元，检查器不对移交的引用直接套用上述结束规则：若函数返回引用，选中的实际子位置同时提供 $W$ 与预言变量，返回时的当前值则由新鲜符号与 `ensures` 后件共同刻画；未被返回且可能被改写的叶子不附加额外等式，收回后其值仍保持未知。
 
 ### 死 loan 清理（`kill_unborrowed`）
 
@@ -119,8 +125,8 @@ Slot(array<A>)  = Empty(cause) | Arr(length, header: Slot(int), elems: Array(Int
 
 | 最初对 `p` 的借用写法 | `p.0` 与 `p.1` 的状态 | `s = first(r)` 携带的 `W` | 随后执行 `p.1 = 7; *s = 3;` |
 |---|---|---|---|
-| `r = &mut p`（`return-left`） | `p.0` 与 `p.1` 均为 `Lent({L0}, ∅)`，左右字段共享同一编号 `L0` | `{L0}` | **拒绝**：写 `p.1` 命中 `L0`，使 `s` 失效 |
-| `r = reborrow(p, Pair(Ready(), Empty))`（`return-left-narrow`） | 仅 `p.0` 为 `Lent({L0}, ∅)`，`p.1` 保持 `Ready` | `{L0}` | **通过**：写 `p.1` 不命中 `L0`，`s` 保持有效 |
+| `r = &mut p`（`return-left`） | `p.0` 与 `p.1` 分别为 `Lent({L0}, ∅, _, q0)` 与 `Lent({L0}, ∅, _, q1)`，左右字段共享同一编号 `L0` | `{L0}` | **拒绝**：写 `p.1` 命中 `L0`，使 `s` 失效 |
+| `r = reborrow(p, Pair(Ready(), Empty))`（`return-left-narrow`） | 仅 `p.0` 为 `Lent({L0}, ∅, _, q0)`，`p.1` 保持 `Ready` | `{L0}` | **通过**：写 `p.1` 不命中 `L0`，`s` 保持有效 |
 
 ### 移动与可变所有者回填
 
@@ -151,9 +157,10 @@ phi'      = ite(choice, phi_1,      phi_2)
 1. **引入稳定槽符号**：为循环头可见的每个绑定分配一个新鲜 SMT 常量 `sym`，并附带固定的**良构域约束（`domain`）**：
    - 每个引用叶的 $W$ 只包含本程序内的合法 loan ID；
    - 每个处于 `Lent` 状态的叶子，其直接借用者集合 $J$ 必为某个合法单元素集 $\{L\}$（即独占借用形状约束 `Lent(f) ⇒ |J_f| = 1`）。
-2. **构建有限候选谓词词汇（`templates`）**。循环头使用独立的符号槽。只有经归纳验证保留的整槽相等关系才会传递预言字段。每次执行借出操作都会生成新的预言，重复使用同一个静态 loan 编号不会让多轮归还值相等。
+2. **构建有限候选谓词词汇（`templates`）**：
    - 存在性 / 空槽诊断归因（`is_empty`、`cause != k`）；
    - 权限与借用成员关系：对每个叶子 `f` 与相关借用 `L`，分别包含 `¬lent_by(f, L)`、`is_lent(f) ⇒ L ∈ J_f`、`L ∉ W_f`、`present(f) ⇒ L ∈ W_f` 及底层来源存在性；
+   - 整槽相等候选（`sym == 入口槽` / `sym == 种子槽`）：循环头使用独立符号槽，仅当整槽相等经归纳验证成立时才沿回边保留其中的预言字段；循环体内每次重新执行借出都会分配新鲜预言，避免重复使用同一静态 loan 编号时将多轮归还值混同；
    - 数组长度与全称量化元素谓词（`∀h ∈ [0, len). ...`）；
    - **整数阈值与关系守卫（[loop_hints.py](../state_analysis/loop_hints.py)）**：通过绑定级前后向依赖切片，只收集“可能流向循环头”与“循环头之后被使用”的整数常量（默认含 `0`）以及循环头可见变量之间的守卫比较，避免无关绑定膨胀候选集（见 [test_loop_hints.py](../tests/test_loop_hints.py)）。
 3. **迭代剔除直至不动点**：每当初始入口或回边到达循环头，保留当前仍能被该边证明成立的候选谓词，丢弃无法证明的候选；候选集大小单调递减，一旦不再缩小即达到不动点。
@@ -185,3 +192,5 @@ phi'      = ite(choice, phi_1,      phi_2)
 - **[Wu26]** Jinhua Wu, Yuting Wang, Zhemin Chen. *Verified Implementation of the Next-gen Borrow Checking Algorithm for Rust via Abstract Interpretation*. [arXiv:2611.06319](https://arxiv.org/abs/2611.06319), November 2026.
 - **[Pak26]** Sasha Pak, Richard Willie, Umang Mathur, Fabian Muehlboeck, Alex Potanin. *Partial Borrows in Rust*. [arXiv:2611.20576](https://arxiv.org/abs/2611.20576), November 2026.
 - **[Rondon08]** Patrick M. Rondon, Ming Kawaguchi, Ranjit Jhala. *Liquid Types*. PLDI 2008.
+- **[RustHorn]** Yusuke Matsushita, Takeshi Tsukada, Naoki Kobayashi. *RustHorn: CHC-based Verification for Rust Programs*. [arXiv:2002.09002](https://arxiv.org/abs/2002.09002), 2020.
+- **[Creusot]** Creusot User Guide — *Mutable Borrows*. [guide.creusot.rs](https://guide.creusot.rs/representation_of_types/mutable_borrows.html).
